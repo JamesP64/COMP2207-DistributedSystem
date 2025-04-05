@@ -14,13 +14,13 @@ public class FileState {
 
     public void nextState() {
         if (currentState == State.store_in_progress) {
-            currentState = store_complete;
+            currentState = State.store_complete;
         }else if (currentState == State.store_complete) {
-            currentState = remove_in_progress;
+            currentState = State.remove_in_progress;
         }else if (currentState == State.remove_in_progress) {
-            currentState = remove_complete;
+            currentState = State.remove_complete;
         }else {
-            throw new Error("Cannot changet state, file already removed");
+            throw new Error("Cannot change state, file already removed");
         }
     }
 
