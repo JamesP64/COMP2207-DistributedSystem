@@ -1,19 +1,19 @@
-public class IndexItem {
+import java.util.ArrayList;
+import java.util.List;
 
-    private String fileName;
+public class IndexItem {
 
     //Stored in bytes
     private long fileSize;
 
     private FileState fileState;
 
-    private DStore[] DStores;
+    private List<Integer> dStorePorts;
 
-    public IndexItem(String _filename, long _filesize, DStore[] _DStores) {
-        this.fileName = _filename;
+    public IndexItem(long _filesize) {
         this.fileSize = _filesize;
         this.fileState = new FileState();
-        this.DStores = _DStores;
+        dStorePorts = new ArrayList<>();
     }
 
     //-----------------------------------------------------------------------
@@ -23,12 +23,10 @@ public class IndexItem {
         fileState.nextState();
     }
 
+    public void addDStore(int _dStorePort) { dStorePorts.add(_dStorePort); }
+
     //-----------------------------------------------------------------------
     //Getters
-
-    public String getFileName() {
-        return fileName;
-    }
 
     public long getFileSize() {
         return fileSize;
@@ -38,16 +36,12 @@ public class IndexItem {
         return fileState;
     }
 
-    public DStore[] getDStores() {
-        return DStores;
+    public List<Integer> getDStores() {
+        return dStorePorts;
     }
 
     //-----------------------------------------------------------------------
     //Setters
-
-    public void setFileName(String fileName) {
-        this.fileName = fileName;
-    }
 
     public void setFileSize(long fileSize) {
         this.fileSize = fileSize;
