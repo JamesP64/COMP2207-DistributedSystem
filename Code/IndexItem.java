@@ -5,7 +5,7 @@ import java.util.logging.Logger;
 public class IndexItem {
 
     //Stored in bytes
-    private long fileSize;
+    private int fileSize;
 
     private FileState fileState;
 
@@ -13,7 +13,7 @@ public class IndexItem {
 
     private static final Logger logger = Logger.getLogger(IndexItem.class.getName());
 
-    public IndexItem(long _filesize) {
+    public IndexItem(int _filesize) {
         this.fileSize = _filesize;
         this.fileState = new FileState();
         dStorePorts = new ArrayList<>();
@@ -34,7 +34,7 @@ public class IndexItem {
     //-----------------------------------------------------------------------
     //Getters
 
-    public long getFileSize() {
+    public int getFileSize() {
         return fileSize;
     }
 
@@ -49,7 +49,7 @@ public class IndexItem {
     //-----------------------------------------------------------------------
     //Setters
 
-    public void setFileSize(long fileSize) {
+    public void setFileSize(int fileSize) {
         logger.info("Setting file size to " + fileSize);
         this.fileSize = fileSize;
     }

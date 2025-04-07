@@ -15,7 +15,7 @@ public class Index {
     }
 
     //Returns true if successful, false if unsuccessful
-    public Boolean addItem(String _filename, long _filesize) {
+    public Boolean addItem(String _filename, int _filesize) {
         if (index.containsValue(_filename)) {
             logger.severe("Index already contains " + _filename);
             return false;
@@ -26,7 +26,16 @@ public class Index {
         }
     }
 
+    public void removeItem(String _filename){
+        logger.info("Removing " + _filename + " from index");
+        index.remove(_filename);
+    }
+
     public IndexItem getItem(String _filename) {
         return index.get(_filename);
+    }
+
+    public int getFileSize(String _filename) {
+        return index.get(_filename).getFileSize();
     }
 }

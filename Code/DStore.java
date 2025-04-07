@@ -1,5 +1,6 @@
 import java.net.*;
 import java.io.*;
+import java.nio.file.Files;
 import java.util.logging.Logger;
 
 public class DStore {
@@ -43,15 +44,20 @@ public class DStore {
             String msg = clientIn.readLine();
 
             //STORE
-            if (msg != null && msg.startsWith(Protocol.STORE_TOKEN)) {
+            if (msg.startsWith(Protocol.STORE_TOKEN)) {
                 logger.info("Received " + Protocol.STORE_TOKEN + " from Client");
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
                 int filesize = Integer.parseInt(parts[2]);
 
                 store(filename, filesize, clientOut, clientSocket);
-            }
-            else {
+            } else if (msg.startsWith(Protocol.LOAD_DATA_TOKEN)) {
+                logger.info("Received " + Protocol.LOAD_DATA_TOKEN + " from Client");
+                String[] parts = msg.split(" ");
+                String filename = parts[1];
+
+                load(filename, clientOut, clientSocket);
+            } else {
                 logger.severe("Ignored message: " + msg);
             }
 
@@ -79,6 +85,18 @@ public class DStore {
         //ACK to controller
         logger.info("Sending " + Protocol.STORE_ACK_TOKEN + " to Controller");
         controllerOut.println(Protocol.STORE_ACK_TOKEN + " " + _filename);
+    }
+
+    public void load(String _filename, PrintWriter clientOut, Socket clientSocket) throws IOException {
+        File file = new File(fileFolder, _filename);
+        if (!file.exists()) {
+            clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
+        }else {
+            byte[] fileBytes = Files.readAllBytes(file.toPath());
+            OutputStream dataOut = clientSocket.getOutputStream();
+            dataOut.write(fileBytes);
+            dataOut.flush();
+        }
     }
 
 
