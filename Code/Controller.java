@@ -5,12 +5,14 @@ import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 
+
 public class Controller {
     
     private ServerSocket serverSocket;
-    private Socket clientSocket;
-    private PrintWriter out;
     private BufferedReader in;
+
+    private PrintWriter clientOut;
+    private PrintWriter dStoreOut;
 
     private Index index;
     private int R;
@@ -28,35 +30,41 @@ public class Controller {
         this.timeout = _timeout;
         this.rebalance_factor = _rebalance_period;
 
-
         while (true) {
-            Socket dstoreSocket = serverSocket.accept();
+            Socket incomingSocket = serverSocket.accept();
+            in = new BufferedReader(new InputStreamReader(incomingSocket.getInputStream()));
+            PrintWriter out = new PrintWriter(incomingSocket.getOutputStream(), true);
 
-            BufferedReader in = new BufferedReader(new InputStreamReader(dstoreSocket.getInputStream()));
-            PrintWriter out = new PrintWriter(dstoreSocket.getOutputStream(), true);
-            String message = in.readLine();
+            String inputLine = in.readLine();
 
             //JOIN
-            if (message.startsWith(Protocol.JOIN_TOKEN)) {
+            if (inputLine.startsWith(Protocol.JOIN_TOKEN)) {
+                dStoreOut = out;
+
                 //Split the message
-                String[] parts = message.split(" ");
+                String[] parts = inputLine.split(" ");
                 int dstorePort = Integer.parseInt(parts[1]);
 
                 //DStore joins
                 join(dstorePort);
             }
             //STORE
-            else if (message.startsWith(Protocol.STORE_TOKEN)) {
+            else if (inputLine.startsWith(Protocol.STORE_TOKEN)) {
+                clientOut = out;
+
                 //Split the message
-                String[] parts = message.split(" ");
+                String[] parts = inputLine.split(" ");
                 String filename = (parts[1]);
                 long filesize = Long.parseLong(parts[2]);
 
                 //Store
-                store(filename,filesize,out);
-            }
+                store(filename,filesize);
 
-            dstoreSocket.close();
+                incomingSocket.close();
+            }
+            else {
+                incomingSocket.close();
+            }
         }
     }
 
@@ -67,20 +75,30 @@ public class Controller {
 
     //STORE
     //TODO: Update with multiple stores
-    public void store(String _filename, long _filesize, PrintWriter out) {
+    public void store(String _filename, long _filesize) throws IOException {
         //Index updated with store_in_progress
         index.addItem(_filename,_filesize);
         index.getItem(_filename).addDStore(dStorePort);
 
-        out.println(Protocol.STORE_TO_TOKEN + " " + dStorePort);
-    }
+        //Tell client what DStores to store to
+        clientOut.println(Protocol.STORE_TO_TOKEN + " " + dStorePort);
 
-    //STOP
-    public void stop() throws IOException {
-        in.close();
-        out.close();
-        clientSocket.close();
-        serverSocket.close();
+        //Wait for DStore ACK
+        Socket dStoreACKSocket = serverSocket.accept();
+        BufferedReader dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
+        String dStoreACKmsg = dStoreACKIn.readLine();
+
+        //ACK from DStore
+        if (dStoreACKmsg.startsWith(Protocol.STORE_ACK_TOKEN)) {
+            //Update index
+            index.getItem(_filename).nextState();
+
+            // Send store complete to client
+            clientOut.println(Protocol.STORE_COMPLETE_TOKEN);
+        }
+
+        dStoreACKSocket.close();
+        dStoreACKIn.close();
     }
 
 }
