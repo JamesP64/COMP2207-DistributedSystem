@@ -90,8 +90,10 @@ public class DStore {
     public void load(String _filename, PrintWriter clientOut, Socket clientSocket) throws IOException {
         File file = new File(fileFolder, _filename);
         if (!file.exists()) {
+            logger.severe("File not found");
             clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
         }else {
+            logger.info("Writing file to client");
             byte[] fileBytes = Files.readAllBytes(file.toPath());
             OutputStream dataOut = clientSocket.getOutputStream();
             dataOut.write(fileBytes);
