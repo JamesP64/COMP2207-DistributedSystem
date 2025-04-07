@@ -1,15 +1,18 @@
 import java.net.*;
 import java.io.*;
+import java.util.logging.Logger;
 
 public class DStore {
 
     private ServerSocket serverSocket;
     private String fileFolder;
     private int controllerPort;
-
     private Socket controllerSocket;
     private PrintWriter controllerOut;
     private BufferedReader controllerIn;
+
+    //Logger
+    private static final Logger logger = Logger.getLogger(DStore.class.getName());
 
 
     public void start(int myPort, int _controllerPort, long timeout, String _fileFolder) throws IOException {
@@ -26,6 +29,7 @@ public class DStore {
         controllerIn = new BufferedReader(new InputStreamReader(controllerSocket.getInputStream()));
 
         //JOIN Controller
+        logger.info("Sending " + Protocol.JOIN_TOKEN + " to Controller");
         controllerOut.println(Protocol.JOIN_TOKEN + " " + myPort);
 
         //Listening to clients
@@ -40,11 +44,15 @@ public class DStore {
 
             //STORE
             if (msg != null && msg.startsWith(Protocol.STORE_TOKEN)) {
+                logger.info("Received " + Protocol.STORE_TOKEN + " from Client");
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
                 int filesize = Integer.parseInt(parts[2]);
 
                 store(filename, filesize, clientOut, clientSocket);
+            }
+            else {
+                logger.severe("Ignored message: " + msg);
             }
 
             clientIn.close();
@@ -55,6 +63,7 @@ public class DStore {
 
     public void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
         //Send ACK to client
+        logger.info("Sending " + Protocol.ACK_TOKEN + " to Client");
         clientOut.println(Protocol.ACK_TOKEN);
 
         //Read file
@@ -62,11 +71,13 @@ public class DStore {
         byte[] fileData = inputStream.readNBytes((int) _filesize);
 
         //Store file in folder
+        logger.info("Storing " + _filename);
         FileOutputStream fos = new FileOutputStream(new File(fileFolder, _filename));
         fos.write(fileData);
         fos.close();
 
         //ACK to controller
+        logger.info("Sending " + Protocol.STORE_ACK_TOKEN + " to Controller");
         controllerOut.println(Protocol.STORE_ACK_TOKEN + " " + _filename);
     }
 
