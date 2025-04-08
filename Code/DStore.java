@@ -51,12 +51,23 @@ public class DStore {
                 int filesize = Integer.parseInt(parts[2]);
 
                 store(filename, filesize, clientOut, clientSocket);
-            } else if (msg.startsWith(Protocol.LOAD_DATA_TOKEN)) {
+            }
+            //LOAD
+            else if (msg.startsWith(Protocol.LOAD_DATA_TOKEN)) {
                 logger.info("Received " + Protocol.LOAD_DATA_TOKEN + " from Client");
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
 
                 load(filename, clientOut, clientSocket);
+            }
+            //REMOVE
+            else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
+                logger.info("Received " + Protocol.REMOVE_TOKEN + " from COntroller");
+
+                String[] parts = msg.split(" ");
+                String filename = parts[1];
+
+                remove(filename);
             } else {
                 logger.severe("Ignored message: " + msg);
             }
@@ -67,7 +78,8 @@ public class DStore {
         }
     }
 
-    public void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
+    //STORE
+    private void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
         //Send ACK to client
         logger.info("Sending " + Protocol.ACK_TOKEN + " to Client");
         clientOut.println(Protocol.ACK_TOKEN);
@@ -87,17 +99,37 @@ public class DStore {
         controllerOut.println(Protocol.STORE_ACK_TOKEN + " " + _filename);
     }
 
-    public void load(String _filename, PrintWriter clientOut, Socket clientSocket) throws IOException {
+    //LOAD
+    private void load(String _filename, PrintWriter clientOut, Socket clientSocket) throws IOException {
         File file = new File(fileFolder, _filename);
-        if (!file.exists()) {
-            logger.severe("File not found");
-            clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
-        }else {
+        if (file.exists()) {
             logger.info("Writing file to client");
             byte[] fileBytes = Files.readAllBytes(file.toPath());
             OutputStream dataOut = clientSocket.getOutputStream();
             dataOut.write(fileBytes);
             dataOut.flush();
+        }else {
+            //If Dstore does not have the requested file
+            // - Simply close the socket with the Client
+            clientSocket.close();
+        }
+    }
+
+    //REMOVE
+    private void remove(String _filename) {
+        logger.info("Deleting " + _filename);
+        File removeFile = new File(_filename);
+
+        if (!removeFile.exists()) {
+            logger.warning("DStore cannot find file to remove");
+
+            controllerOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN + " " + _filename);
+        } else if (removeFile.delete()) {
+            logger.info("Deleted " + _filename);
+
+            controllerOut.println(Protocol.REMOVE_ACK_TOKEN + " " + _filename);
+        }else {
+            logger.warning("Couldn't delete " + _filename);
         }
     }
 

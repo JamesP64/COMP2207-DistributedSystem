@@ -4,6 +4,7 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.logging.Logger;
 
@@ -66,7 +67,7 @@ public class Controller {
                 //Split the message
                 String[] parts = msg.split(" ");
                 String filename = (parts[1]);
-                long filesize = Long.parseLong(parts[2]);
+                int filesize = Integer.parseInt(parts[2]);
 
                 //Store
                 store(filename,filesize);
@@ -85,7 +86,26 @@ public class Controller {
                 //Load
                 load(filename);
             }
-            else {
+            //RELOAD
+            else if (msg.startsWith(Protocol.RELOAD_TOKEN)) {
+                logger.info("Received: " + Protocol.RELOAD_TOKEN);
+                //TODO: reload stuff
+            }
+            //REMOVE
+            else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
+                logger.info("Received: " + Protocol.REMOVE_TOKEN);
+                clientOut = out;
+
+                //Split the message
+                String[] parts = msg.split(" ");
+                String filename = (parts[1]);
+
+                remove(filename);
+            }
+            //LIST
+            else if (msg.startsWith(Protocol.LIST_TOKEN)) {
+                list();
+            } else {
                 logger.severe("Ignored message: " + msg);
                 incomingSocket.close();
             }
@@ -93,14 +113,14 @@ public class Controller {
     }
 
     //JOIN
-    public void join(int _port) {
+    private void join(int _port) {
         dStorePort = _port;
         logger.info("Added DStore: " + _port);
     }
 
     //STORE
     //TODO: Update with multiple stores
-    public void store(String _filename, long _filesize) throws IOException {
+    private void store(String _filename, int _filesize) throws IOException {
         //First checking if file exists
         if (!index.addItem(_filename,_filesize)) {
             clientOut.println(Protocol.ERROR_FILE_ALREADY_EXISTS_TOKEN);
@@ -147,16 +167,80 @@ public class Controller {
                 if (dStoreACKSocket != null) dStoreACKSocket.close();
                 serverSocket.setSoTimeout(0);
             }
-
-
         }
     }
 
     //LOAD
-    public void load(String _filename) {
-        clientOut.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+    private void load(String _filename) {
+        if (index.hasItem(_filename)) {
+            logger.info("Sending client DStore and file size");
+            clientOut.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+        }else {
+            logger.info("File does not exist");
+            clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
+        }
     }
 
+    //REMOVE
+    private void remove(String _filename) throws IOException {
+        if (!index.hasItem(_filename)) {
+            clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
+        }else {
+            //Update index
+            index.getItem(_filename).nextState();
+
+            //TODO: For each
+
+            //Tell Dstore
+            dStoreOut.println(Protocol.REMOVE_TOKEN + " " + _filename);
+
+            //Wait for DStore ACK
+            logger.info("Waiting for ACK from " + dStorePort);
+            BufferedReader dStoreACKIn = null;
+            Socket dStoreACKSocket = null;
+            try {
+                serverSocket.setSoTimeout(timeout);
+                dStoreACKSocket = serverSocket.accept();
+
+                dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
+                String dStoreACKmsg = dStoreACKIn.readLine();
+
+                //ACK from DStore
+                if (dStoreACKmsg.startsWith(Protocol.REMOVE_ACK_TOKEN)) {
+                    logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from DStore");
+
+                    //Update index
+                    index.getItem(_filename).nextState();
+
+                    //Remove item
+                    index.removeItem(_filename);
+
+                    // Send remove complete to client
+                    logger.info("Sending " + Protocol.REMOVE_COMPLETE_TOKEN + " to client");
+                    clientOut.println(Protocol.REMOVE_COMPLETE_TOKEN);
+                }
+            }
+            //Could timout before ACK received
+            catch (SocketTimeoutException e) {
+                logger.warning("Timeout waiting for ACK from DStore");
+            }
+            //Close ACK handlers and reset timout no matter what
+            finally {
+                if (dStoreACKIn != null) dStoreACKIn.close();
+                if (dStoreACKSocket != null) dStoreACKSocket.close();
+                serverSocket.setSoTimeout(0);
+            }
+        }
+    }
+
+    //LIST
+    private void list() {
+        if (index.list() == null) {
+            clientOut.println(Protocol.LIST_TOKEN);
+        }else {
+            clientOut.println(Protocol.LIST_TOKEN + " " + index.list());
+        }
+    }
 
 
 }

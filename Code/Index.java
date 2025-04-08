@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Logger;
 
 public class Index {
@@ -26,9 +27,23 @@ public class Index {
         }
     }
 
+    public Boolean hasItem(String _filename) {
+        if (index.containsKey(_filename)) {
+            return false;
+        }else {
+            return true;
+        }
+    }
+
     public void removeItem(String _filename){
         logger.info("Removing " + _filename + " from index");
-        index.remove(_filename);
+
+        if (index.get(_filename).getFileState().getCurrentState().equals(FileState.State.remove_complete)) {
+            index.remove(_filename);
+        } else {
+            logger.severe("Can't remove file, not in correct state");
+        }
+
     }
 
     public IndexItem getItem(String _filename) {
@@ -37,5 +52,15 @@ public class Index {
 
     public int getFileSize(String _filename) {
         return index.get(_filename).getFileSize();
+    }
+
+    public String list() {
+        StringBuilder list = new StringBuilder();
+        for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
+            if (entry.getValue().getFileState().equals(FileState.State.store_complete)) {
+                list.append(entry.getKey()).append(" ");
+            }
+        }
+        return list.toString().trim();
     }
 }
