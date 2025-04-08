@@ -1,9 +1,15 @@
 import java.net.*;
 import java.io.*;
 import java.nio.file.Files;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 public class DStore {
+
+    //Logger
+    private static final Logger logger = Logger.getLogger(DStore.class.getName());
 
     private ServerSocket serverSocket;
     private String fileFolder;
@@ -11,14 +17,15 @@ public class DStore {
     private Socket controllerSocket;
     private PrintWriter controllerOut;
     private BufferedReader controllerIn;
+    private int myPort;
 
-    //Logger
-    private static final Logger logger = Logger.getLogger(DStore.class.getName());
+    //Schedule for heartbeat
+    private ScheduledExecutorService scheduler;
 
-
-    public void start(int myPort, int _controllerPort, long timeout, String _fileFolder) throws IOException {
+    public void start(int _myPort, int _controllerPort, int timeout, String _fileFolder) throws IOException {
         this.controllerPort = _controllerPort;
         this.fileFolder = _fileFolder;
+        this.myPort = _myPort;
 
         //Make folder
         File folder = new File(fileFolder);
@@ -62,13 +69,24 @@ public class DStore {
             }
             //REMOVE
             else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
-                logger.info("Received " + Protocol.REMOVE_TOKEN + " from COntroller");
+                logger.info("Received " + Protocol.REMOVE_TOKEN + " from Controller");
 
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
 
                 remove(filename);
-            } else {
+            }
+            //LIST
+            else if (msg.startsWith(Protocol.LIST_TOKEN)) {
+                logger.info("Received " + Protocol.LIST_TOKEN + " from Controller");
+
+                list(clientOut);
+            }
+            //Heartbeat
+            else if (msg.equals("ping")) {
+                controllerOut.println("pong");
+            }
+            else {
                 logger.severe("Ignored message: " + msg);
             }
 
@@ -133,5 +151,19 @@ public class DStore {
         }
     }
 
+    //LIST
+    private void list(PrintWriter clientOut) {
+        File folder = new File(fileFolder);
+        File[] files = folder.listFiles();
+
+        StringBuilder fileNames = new StringBuilder();
+        for (File file : files) {
+            if (file.isFile()) {
+                fileNames.append(file.getName()).append(" ");
+            }
+        }
+
+        clientOut.println(Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
+    }
 
 }
