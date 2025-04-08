@@ -64,4 +64,14 @@ public class Index {
         return list.toString().trim();
     }
 
+    //Unregister
+    //Remove the port from all indexItems
+    public void unregister(int _port) {
+        for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
+            if(entry.getValue().getDStores().contains(_port)) {
+                entry.getValue().removeDStore(_port);
+            }
+        }
+    }
+
 }

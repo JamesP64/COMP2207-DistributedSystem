@@ -33,6 +33,14 @@ public class Controller {
     //Map with DStore ports and file counts
     private HashMap<Integer,Integer> dStores;
 
+    private HashMap<Integer, Socket> dStoreSockets = new HashMap<>();
+    private HashMap<Integer, PrintWriter> dStoreWriters = new HashMap<>();
+    private HashMap<Integer, BufferedReader> dStoreReaders = new HashMap<>();
+
+    //Keeping track of ports that have been selected for a load operation
+    private List<Integer> portsFromLastLoad;
+
+
     //Schedule for rebalances
     private ScheduledExecutorService rebalanceScheduler;
 
@@ -55,6 +63,9 @@ public class Controller {
         //Keeping track of DStore's file load
         dStores = new HashMap<>();
 
+        //Keeping track of ports for reloads
+        portsFromLastLoad = new ArrayList<>();
+
         //Rebalance scheduling
         rebalanceScheduler = Executors.newScheduledThreadPool(1);
         rebalanceScheduler.scheduleAtFixedRate(new Runnable() {
@@ -73,31 +84,45 @@ public class Controller {
         heartbeatScheduler.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                try {
-                    logger.info("Sending ping to DStore");
-                    dStoreOut.println("ping");
+                for (Map.Entry<Integer, Socket> entry : dStoreSockets.entrySet()) {
+                    int port = entry.getKey();
+                    Socket socket = entry.getValue();
+                    PrintWriter out = dStoreWriters.get(port);
+                    BufferedReader in = dStoreReaders.get(port);
 
-                    Socket heartbeatSocket = serverSocket.accept();
-                    in = new BufferedReader(new InputStreamReader(heartbeatSocket.getInputStream()));
-                    heartbeatSocket.setSoTimeout(timeout);
+                    try {
+                        logger.info("Sending ping to DStore");
+                        dStoreOut.println("ping");
 
-                    String heartbeatMsg = in.readLine();
+                        socket.setSoTimeout(timeout);
+                        String heartbeatMsg = in.readLine();
 
-                    //Pong from DStore
-                    if ("pong".equals(heartbeatMsg)) {
-                        logger.info("Received pong from DStore");
-                    } else {
-                        logger.warning("Did not receive valid pong from DStore (was: " + heartbeatMsg + ")");
-                        throw new IOException("Invalid pong from DStore");
+                        //Pong from DStore
+                        if ("pong".equals(heartbeatMsg)) {
+                            logger.info("Received pong from DStore");
+                        } else {
+                            logger.warning("Did not receive valid pong from DStore (was: " + heartbeatMsg + ")");
+                            throw new IOException("Invalid pong from DStore");
+                        }
+                    } catch (SocketTimeoutException e) {
+                        logger.warning("Heartbeat timeout");
+
+                        dStores.remove(port);
+                        dStoreSockets.remove(port);
+                        dStoreWriters.remove(port);
+                        dStoreReaders.remove(port);
+                        index.unregister(port);
+                        logger.info("Removed unresponsive DStore: " + port);
+                    } catch (IOException e) {
+                        logger.warning("IO error during heartbeat: " + e.getMessage());
+
+                        dStores.remove(port);
+                        dStoreSockets.remove(port);
+                        dStoreWriters.remove(port);
+                        dStoreReaders.remove(port);
+                        index.unregister(port);
+                        logger.info("Removed unresponsive DStore: " + port);
                     }
-                } catch (SocketTimeoutException e) {
-                    logger.warning("Heartbeat timeout");
-
-                    removeDStore(dStorePort);
-                } catch (IOException e) {
-                    logger.warning("IO error during heartbeat: " + e.getMessage());
-
-                    removeDStore(dStorePort);
                 }
             }
         }, 1000, 1000, TimeUnit.MILLISECONDS);
@@ -119,7 +144,7 @@ public class Controller {
                 int dstorePort = Integer.parseInt(parts[1]);
 
                 //DStore joins
-                join(dstorePort);
+                join(dstorePort, joinSocket);
             }else {
                 logger.info("Ignoring message: " + msg + " waiting on ");
             }
@@ -145,7 +170,7 @@ public class Controller {
                 int dstorePort = Integer.parseInt(parts[1]);
 
                 //DStore joins
-                join(dstorePort);
+                join(dstorePort, incomingSocket);
             }
             //STORE
             else if (msg.startsWith(Protocol.STORE_TOKEN)) {
@@ -177,7 +202,15 @@ public class Controller {
             //RELOAD
             else if (msg.startsWith(Protocol.RELOAD_TOKEN)) {
                 logger.info("Received: " + Protocol.RELOAD_TOKEN);
-                //TODO: reload stuff
+
+                clientOut = out;
+
+                //Split the message
+                String[] parts = msg.split(" ");
+                String filename = (parts[1]);
+
+                //Reload
+                reload(filename);
             }
             //REMOVE
             else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
@@ -201,16 +234,27 @@ public class Controller {
     }
 
     //JOIN
-    private void join(int _port) {
-        dStores.put(_port,0);
+    private void join(int _port, Socket socket) throws IOException {
+        portsFromLastLoad.clear();
+
+        dStores.put(_port, 0);
+        dStoreSockets.put(_port, socket);
+        dStoreWriters.put(_port, new PrintWriter(socket.getOutputStream(), true));
+        dStoreReaders.put(_port, new BufferedReader(new InputStreamReader(socket.getInputStream())));
         logger.info("Added DStore: " + _port);
     }
 
     //STORE
     private void store(String _filename, int _filesize) throws IOException {
-        //First checking if file exists
+        portsFromLastLoad.clear();
+
+        //First checking if file already exists
         if (!index.addItem(_filename,_filesize)) {
             clientOut.println(Protocol.ERROR_FILE_ALREADY_EXISTS_TOKEN);
+        }
+        //Checking if enough DStores have joined
+        else if (dStores.size() < R) {
+            clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }else {
             //Select DStores
             ArrayList<Integer> emptyestStores = getEmptyestDStores();
@@ -236,6 +280,9 @@ public class Controller {
                     //ACK from DStore
                     if (dStoreACKmsg.startsWith(Protocol.STORE_ACK_TOKEN)) {
                         logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from " + dStorePort);
+
+                        // Register DStore to file
+                        index.getItem(_filename).addDStore(dStorePort);
                     }
                 }
                 //Could timout before ACK received
@@ -262,17 +309,70 @@ public class Controller {
 
     //LOAD
     private void load(String _filename) {
-        if (index.hasItem(_filename)) {
-            logger.info("Sending client DStore and file size");
-            clientOut.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
-        }else {
+        //First check if enough DStores joined
+        if (dStores.size() < R) {
+            clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
+        }
+        //Next check if index has the item
+        else if (!index.hasItem(_filename)) {
             logger.info("File does not exist");
             clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
+        }else {
+            logger.info("Sending client DStore and file size");
+
+            //Get a port that has the item
+            //Just picks first registered one
+            //TODO: Make more efficient (?)
+            int dStorePort = index.getItem(_filename).getDStores().get(0);
+            portsFromLastLoad.add(dStorePort);
+
+            clientOut.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+        }
+    }
+
+    //RELOAD
+    private void reload(String _filename) {
+        //First check if enough DStores joined
+        if (dStores.size() < R) {
+            clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
+        }
+        //Next check if index has the item
+        else if (!index.hasItem(_filename)) {
+            logger.info("File does not exist");
+            clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
+        }else {
+            logger.info("Sending client DStore and file size");
+
+            //Get a port that has the item
+            //Checks if it has been used before
+            Boolean flag = true;
+            int i = 0;
+            while (flag == true) {
+                int dStorePort = index.getItem(_filename).getDStores().get(i);
+                //If cannot find any stores with the data
+                if (i == index.getItem(_filename).getDStores().size()){
+                    clientOut.println(Protocol.ERROR_LOAD_TOKEN);
+                }
+                //If found an unused port
+                else if (!portsFromLastLoad.contains(dStorePort)){
+                    //Break out of loop
+                    flag = false;
+
+                    portsFromLastLoad.add(dStorePort);
+
+                    //Try this port
+                    clientOut.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+                }else {
+                    i++;
+                }
+            }
         }
     }
 
     //REMOVE
     private void remove(String _filename) throws IOException {
+        portsFromLastLoad.clear();
+
         if (!index.hasItem(_filename)) {
             clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
         }else {
@@ -325,6 +425,8 @@ public class Controller {
 
     //LIST
     private void list() {
+        portsFromLastLoad.clear();
+
         if (index.list() == null) {
             clientOut.println(Protocol.LIST_TOKEN);
         }else {
@@ -334,6 +436,8 @@ public class Controller {
 
     //REBALANCE
     private void rebalance() {
+        portsFromLastLoad.clear();
+
         //TODO: For each
         dStoreOut.println(Protocol.LIST_TOKEN);
 

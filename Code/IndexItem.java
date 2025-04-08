@@ -31,6 +31,12 @@ public class IndexItem {
         dStorePorts.add(_dStorePort);
     }
 
+    public void removeDStore(int _dStorePort) {
+        logger.info("Removing DStore " + _dStorePort + " from index item");
+        dStorePorts.remove(_dStorePort);
+    }
+
+
     //-----------------------------------------------------------------------
     //Getters
 
