@@ -379,46 +379,48 @@ public class Controller {
             //Update index
             index.getItem(_filename).nextState();
 
-            //TODO: For each
+            for (int port : index.getItem(_filename).getDStores()) {
+                //Tell Dstore
+                PrintWriter dStoreOut = dStoreWriters.get(port);
+                dStoreOut.println(Protocol.REMOVE_TOKEN + " " + _filename);
 
-            //Tell Dstore
-            dStoreOut.println(Protocol.REMOVE_TOKEN + " " + _filename);
+                //Wait for DStore ACK
+                logger.info("Waiting for ACK from " + port);
+                BufferedReader dStoreACKIn = null;
+                Socket dStoreACKSocket = null;
+                try {
+                    serverSocket.setSoTimeout(timeout);
+                    dStoreACKSocket = serverSocket.accept();
 
-            //Wait for DStore ACK
-            logger.info("Waiting for ACK from " + dStorePort);
-            BufferedReader dStoreACKIn = null;
-            Socket dStoreACKSocket = null;
-            try {
-                serverSocket.setSoTimeout(timeout);
-                dStoreACKSocket = serverSocket.accept();
+                    dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
+                    String dStoreACKmsg = dStoreACKIn.readLine();
 
-                dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
-                String dStoreACKmsg = dStoreACKIn.readLine();
+                    //ACK from DStore
+                    if (dStoreACKmsg.startsWith(Protocol.REMOVE_ACK_TOKEN) || dStoreACKmsg.startsWith(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN)) {
+                        logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from DStore");
 
-                //ACK from DStore
-                if (dStoreACKmsg.startsWith(Protocol.REMOVE_ACK_TOKEN)) {
-                    logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from DStore");
-
-                    //Update index
-                    index.getItem(_filename).nextState();
-
-                    //Remove item
-                    index.removeItem(_filename);
-
-                    // Send remove complete to client
-                    logger.info("Sending " + Protocol.REMOVE_COMPLETE_TOKEN + " to client");
-                    clientOut.println(Protocol.REMOVE_COMPLETE_TOKEN);
+                        index.getItem(_filename).removeDStore(port);
+                    }
+                }
+                //Could timout before ACK received
+                catch (SocketTimeoutException e) {
+                    logger.warning("Timeout waiting for ACK from DStore");
+                }
+                //Close ACK handlers and reset timout no matter what
+                finally {
+                    if (dStoreACKIn != null) dStoreACKIn.close();
+                    if (dStoreACKSocket != null) dStoreACKSocket.close();
+                    serverSocket.setSoTimeout(0);
                 }
             }
-            //Could timout before ACK received
-            catch (SocketTimeoutException e) {
-                logger.warning("Timeout waiting for ACK from DStore");
-            }
-            //Close ACK handlers and reset timout no matter what
-            finally {
-                if (dStoreACKIn != null) dStoreACKIn.close();
-                if (dStoreACKSocket != null) dStoreACKSocket.close();
-                serverSocket.setSoTimeout(0);
+            if (index.getItem(_filename).getDStores() == null) {
+                //Update index
+                index.getItem(_filename).nextState();
+                //Remove item
+                index.removeItem(_filename);
+                // Send remove complete to client
+                logger.info("Sending " + Protocol.REMOVE_COMPLETE_TOKEN + " to client");
+                clientOut.println(Protocol.REMOVE_COMPLETE_TOKEN);
             }
         }
     }
@@ -438,7 +440,6 @@ public class Controller {
     private void rebalance() {
         portsFromLastLoad.clear();
 
-        //TODO: For each
         dStoreOut.println(Protocol.LIST_TOKEN);
 
     }
