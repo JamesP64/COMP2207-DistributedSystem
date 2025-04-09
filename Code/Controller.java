@@ -54,6 +54,25 @@ public class Controller {
     private static final Logger logger = Logger.getLogger(Controller.class.getName());
 
     //-----------------------------------------------------------------------------------------------------------------
+    //Main
+    public static void main(String[] args) {
+        try {
+            int cport = Integer.parseInt(args[0]);
+            int R = Integer.parseInt(args[1]);
+            int timeout = Integer.parseInt(args[2]);
+            long rebalance_period = Long.parseLong(args[3]);
+
+            Controller controller = new Controller();
+            controller.start(cport, R, timeout, rebalance_period);
+        } catch (NumberFormatException e) {
+            System.out.println("Invalid argument format. Ports and timeouts must be numbers.");
+        } catch (IOException e) {
+            System.out.println("Failed to start Controller: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    //-----------------------------------------------------------------------------------------------------------------
     //Start Method
 
     public void start (int _port, int _R, int _timeout, long _rebalance_period) throws IOException {

@@ -8,9 +8,8 @@ import java.util.logging.Logger;
 
 public class DStore {
 
-    //Logger
-    private static final Logger logger = Logger.getLogger(DStore.class.getName());
-
+    //-----------------------------------------------------------------------------------------------------------------
+    //Fields
     private ServerSocket serverSocket;
     private String fileFolder;
     private int controllerPort;
@@ -19,9 +18,33 @@ public class DStore {
     private BufferedReader controllerIn;
     private int myPort;
 
+    //Logger
+    private static final Logger logger = Logger.getLogger(DStore.class.getName());
+
     //Schedule for heartbeat
     private ScheduledExecutorService scheduler;
 
+    //-----------------------------------------------------------------------------------------------------------------
+    //Main
+    public static void main(String[] args) {
+        try {
+            int port = Integer.parseInt(args[0]);
+            int controllerPort = Integer.parseInt(args[1]);
+            long timeout = Long.parseLong(args[2]);
+            String fileFolder = args[3];
+
+            DStore dstore = new DStore();
+            dstore.start(port, controllerPort, timeout, fileFolder);
+        } catch (NumberFormatException e) {
+            System.out.println("Invalid argument format. Ports and timeout must be numbers.");
+        } catch (IOException e) {
+            System.out.println("Failed to start DStore: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Start
     public void start(int _myPort, int _controllerPort, long timeout, String _fileFolder) throws IOException {
         this.controllerPort = _controllerPort;
         this.fileFolder = _fileFolder;
@@ -96,6 +119,8 @@ public class DStore {
         }
     }
 
+    //-----------------------------------------------------------------------------------------------------------------
+    //Operations
     //STORE
     private void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
         //Send ACK to client
