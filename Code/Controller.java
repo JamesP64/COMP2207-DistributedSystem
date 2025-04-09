@@ -296,6 +296,9 @@ public class Controller {
             logger.info("Sending to client: " + Protocol.STORE_TO_TOKEN + ports);
             clientOut.println(Protocol.STORE_TO_TOKEN + ports);
 
+            //For checking if all Dstores ACK
+            int ackCount = 0;
+
             //Get all Dstore ACKs
             for (Integer dStorePort : emptyestStores) {
                 //Wait for Dstore ACK
@@ -303,11 +306,10 @@ public class Controller {
                 BufferedReader dStoreACKIn = null;
                 Socket dStoreACKSocket = null;
                 try {
-                    serverSocket.setSoTimeout((int) timeout);
-                    dStoreACKSocket = serverSocket.accept();
-
-                    dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
-                    String dStoreACKmsg = dStoreACKIn.readLine();
+                    BufferedReader dStoreIn = dStoreReaders.get(dStorePort);
+                    Socket dStoreSocket = dStoreSockets.get(dStorePort);
+                    dStoreSocket.setSoTimeout((int) timeout);
+                    String dStoreACKmsg = dStoreIn.readLine();
 
                     //ACK from Dstore
                     if (dStoreACKmsg.startsWith(Protocol.STORE_ACK_TOKEN)) {
@@ -315,12 +317,13 @@ public class Controller {
 
                         // Register Dstore to file
                         index.getItem(_filename).addDStore(dStorePort);
+
+                        ackCount++;
                     }
                 }
                 //Could timout before ACK received
                 catch (SocketTimeoutException e) {
                     logger.warning("Timeout waiting for ACK from Dstore");
-                    index.removeItem(_filename);
                 }
                 //Close ACK handlers and reset timout no matter what
                 finally {
@@ -330,12 +333,18 @@ public class Controller {
                 }
             }
 
-            //Update index
-            index.getItem(_filename).nextState();
+            if (ackCount < R) {
+                logger.warning("Not enough ACKs received (" + ackCount + "/" + R + "). Aborting store.");
+                index.removeItem(_filename);
+                clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
+            } else {
+                //Update index
+                index.getItem(_filename).nextState();
 
-            // Send store complete to client
-            logger.info("Sending " + Protocol.STORE_COMPLETE_TOKEN + " to client");
-            clientOut.println(Protocol.STORE_COMPLETE_TOKEN);
+                // Send store complete to client
+                logger.info("Sending " + Protocol.STORE_COMPLETE_TOKEN + " to client");
+                clientOut.println(Protocol.STORE_COMPLETE_TOKEN);
+            }
         }
     }
 
@@ -482,21 +491,23 @@ public class Controller {
     //Select the R DStores with the least files stored
     private ArrayList<Integer> getEmptyestDStores() {
         ArrayList<Integer> leastStores = new ArrayList<>();
-        Map.Entry<Integer, Integer> leastStore = (Map.Entry<Integer, Integer>) dStores.values().toArray()[0];
-        HashMap<Integer,Integer> allStores = dStores;
+        HashMap<Integer, Integer> copy = new HashMap<>(dStores);
 
-        //Repeat R times
         for (int i = 0; i < R; i++) {
-            //Iterate through list of DStores
-            for (Map.Entry<Integer, Integer> entry : allStores.entrySet()) {
-                //Find the one with the lowest number of files
-                if (entry.getValue() < leastStore.getValue()) {
-                    leastStore = entry;
+            int minFiles = Integer.MAX_VALUE;
+            int minPort = -1;
+
+            for (Map.Entry<Integer, Integer> entry : copy.entrySet()) {
+                if (entry.getValue() < minFiles) {
+                    minFiles = entry.getValue();
+                    minPort = entry.getKey();
                 }
             }
-            //Add to list of emptyest stores
-            leastStores.add(leastStore.getKey());
-            allStores.remove(leastStore.getKey());
+
+            if (minPort != -1) {
+                leastStores.add(minPort);
+                copy.remove(minPort);
+            }
         }
         return leastStores;
     }
