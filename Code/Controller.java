@@ -116,15 +116,20 @@ public class Controller {
                     BufferedReader in = dStoreReaders.get(port);
 
                     try {
+                        if (socket.isClosed()) {
+                            logger.warning("Socket is closed for DStore " + port);
+                            continue;
+                        }
+
                         logger.info("Sending ping to Dstore");
-                        dStoreOut.println("ping");
+                        out.println("ping");
 
                         socket.setSoTimeout((int) timeout);
                         String heartbeatMsg = in.readLine();
 
                         //Pong from Dstore
                         if ("pong".equals(heartbeatMsg)) {
-                            logger.info("Received pong from Dstore");
+                            logger.info("Received pong from " + port);
                         } else {
                             logger.warning("Did not receive valid pong from Dstore (was: " + heartbeatMsg + ")");
                             throw new IOException("Invalid pong from Dstore");
@@ -173,7 +178,6 @@ public class Controller {
             }else {
                 logger.info("Ignoring message: " + msg + " waiting on ");
             }
-            joinSocket.close();
         }
 
         //Listening for messages
