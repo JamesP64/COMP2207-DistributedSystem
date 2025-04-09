@@ -23,13 +23,13 @@ public class Main {
             }
         }).start();
 
-        // Create and start the DStore
-        DStore dStore = new DStore();
+        // Create and start the Dstore
+        Dstore dStore = new Dstore();
         new Thread(() -> {
             try {
                 dStore.start(dStorePort, controllerPort, timeout, fileFolder);
             } catch (IOException e) {
-                System.err.println("Error starting DStore: " + e.getMessage());
+                System.err.println("Error starting Dstore: " + e.getMessage());
             }
         }).start();
 

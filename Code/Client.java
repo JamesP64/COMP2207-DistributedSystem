@@ -26,19 +26,19 @@ public class Client {
         logger.info("Received from Controller: " + response);
         int dstorePort = Integer.parseInt(response.split(" ")[1]);
 
-        // Connect to DStore
-        logger.info("Connecting to DStore on port " + dstorePort);
+        // Connect to Dstore
+        logger.info("Connecting to Dstore on port " + dstorePort);
         Socket dstoreSocket = new Socket("localhost", dstorePort);
         PrintWriter dstoreOut = new PrintWriter(dstoreSocket.getOutputStream(), true);
         BufferedReader dstoreIn = new BufferedReader(new InputStreamReader(dstoreSocket.getInputStream()));
         OutputStream dstoreDataOut = dstoreSocket.getOutputStream();
 
-        // Send STORE to DStore
+        // Send STORE to Dstore
         dstoreOut.println("STORE " + filename + " " + fileBytes.length);
 
         // Wait for ACK
         String ack = dstoreIn.readLine();
-        logger.info("Received from DStore: " + ack);
+        logger.info("Received from Dstore: " + ack);
 
         // Send file bytes
         dstoreDataOut.write(fileBytes);

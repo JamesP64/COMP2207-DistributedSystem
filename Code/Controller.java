@@ -33,10 +33,10 @@ public class Controller {
     private long timeout;
     private long rebalance_period;;
 
-    //Map with DStore ports and file counts
+    //Map with Dstore ports and file counts
     private HashMap<Integer,Integer> dStores;
 
-    //Maps to hold DStore resources
+    //Maps to hold Dstore resources
     private HashMap<Integer, Socket> dStoreSockets = new HashMap<>();
     private HashMap<Integer, PrintWriter> dStoreWriters = new HashMap<>();
     private HashMap<Integer, BufferedReader> dStoreReaders = new HashMap<>();
@@ -85,7 +85,7 @@ public class Controller {
         this.timeout = _timeout;
         this.rebalance_period = _rebalance_period;
 
-        //Keeping track of DStore's file load
+        //Keeping track of Dstore's file load
         dStores = new HashMap<>();
 
         //Keeping track of ports for reloads
@@ -116,18 +116,18 @@ public class Controller {
                     BufferedReader in = dStoreReaders.get(port);
 
                     try {
-                        logger.info("Sending ping to DStore");
+                        logger.info("Sending ping to Dstore");
                         dStoreOut.println("ping");
 
                         socket.setSoTimeout((int) timeout);
                         String heartbeatMsg = in.readLine();
 
-                        //Pong from DStore
+                        //Pong from Dstore
                         if ("pong".equals(heartbeatMsg)) {
-                            logger.info("Received pong from DStore");
+                            logger.info("Received pong from Dstore");
                         } else {
-                            logger.warning("Did not receive valid pong from DStore (was: " + heartbeatMsg + ")");
-                            throw new IOException("Invalid pong from DStore");
+                            logger.warning("Did not receive valid pong from Dstore (was: " + heartbeatMsg + ")");
+                            throw new IOException("Invalid pong from Dstore");
                         }
                     } catch (SocketTimeoutException e) {
                         logger.warning("Heartbeat timeout");
@@ -137,7 +137,7 @@ public class Controller {
                         dStoreWriters.remove(port);
                         dStoreReaders.remove(port);
                         index.unregister(port);
-                        logger.info("Removed unresponsive DStore: " + port);
+                        logger.info("Removed unresponsive Dstore: " + port);
                     } catch (IOException e) {
                         logger.warning("IO error during heartbeat: " + e.getMessage());
 
@@ -146,7 +146,7 @@ public class Controller {
                         dStoreWriters.remove(port);
                         dStoreReaders.remove(port);
                         index.unregister(port);
-                        logger.info("Removed unresponsive DStore: " + port);
+                        logger.info("Removed unresponsive Dstore: " + port);
                     }
                 }
             }
@@ -168,7 +168,7 @@ public class Controller {
                 String[] parts = msg.split(" ");
                 int dstorePort = Integer.parseInt(parts[1]);
 
-                //DStore joins
+                //Dstore joins
                 join(dstorePort, joinSocket);
             }else {
                 logger.info("Ignoring message: " + msg + " waiting on ");
@@ -194,7 +194,7 @@ public class Controller {
                 String[] parts = msg.split(" ");
                 int dstorePort = Integer.parseInt(parts[1]);
 
-                //DStore joins
+                //Dstore joins
                 join(dstorePort, incomingSocket);
             }
             //STORE
@@ -269,7 +269,7 @@ public class Controller {
         dStoreSockets.put(_port, socket);
         dStoreWriters.put(_port, new PrintWriter(socket.getOutputStream(), true));
         dStoreReaders.put(_port, new BufferedReader(new InputStreamReader(socket.getInputStream())));
-        logger.info("Added DStore: " + _port);
+        logger.info("Added Dstore: " + _port);
     }
 
     //STORE
@@ -294,7 +294,7 @@ public class Controller {
 
             //Get all Dstore ACKs
             for (Integer dStorePort : emptyestStores) {
-                //Wait for DStore ACK
+                //Wait for Dstore ACK
                 logger.info("Waiting for ACK from " + dStorePort);
                 BufferedReader dStoreACKIn = null;
                 Socket dStoreACKSocket = null;
@@ -305,17 +305,17 @@ public class Controller {
                     dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
                     String dStoreACKmsg = dStoreACKIn.readLine();
 
-                    //ACK from DStore
+                    //ACK from Dstore
                     if (dStoreACKmsg.startsWith(Protocol.STORE_ACK_TOKEN)) {
                         logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from " + dStorePort);
 
-                        // Register DStore to file
+                        // Register Dstore to file
                         index.getItem(_filename).addDStore(dStorePort);
                     }
                 }
                 //Could timout before ACK received
                 catch (SocketTimeoutException e) {
-                    logger.warning("Timeout waiting for ACK from DStore");
+                    logger.warning("Timeout waiting for ACK from Dstore");
                     index.removeItem(_filename);
                 }
                 //Close ACK handlers and reset timout no matter what
@@ -346,7 +346,7 @@ public class Controller {
             logger.info("File does not exist");
             clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
         }else {
-            logger.info("Sending client DStore and file size");
+            logger.info("Sending client Dstore and file size");
 
             //Get a port that has the item
             //Just picks first registered one
@@ -369,7 +369,7 @@ public class Controller {
             logger.info("File does not exist");
             clientOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
         }else {
-            logger.info("Sending client DStore and file size");
+            logger.info("Sending client Dstore and file size");
 
             //Get a port that has the item
             //Checks if it has been used before
@@ -412,7 +412,7 @@ public class Controller {
                 PrintWriter dStoreOut = dStoreWriters.get(port);
                 dStoreOut.println(Protocol.REMOVE_TOKEN + " " + _filename);
 
-                //Wait for DStore ACK
+                //Wait for Dstore ACK
                 logger.info("Waiting for ACK from " + port);
                 BufferedReader dStoreACKIn = null;
                 Socket dStoreACKSocket = null;
@@ -423,16 +423,16 @@ public class Controller {
                     dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
                     String dStoreACKmsg = dStoreACKIn.readLine();
 
-                    //ACK from DStore
+                    //ACK from Dstore
                     if (dStoreACKmsg.startsWith(Protocol.REMOVE_ACK_TOKEN) || dStoreACKmsg.startsWith(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN)) {
-                        logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from DStore");
+                        logger.info("Received " + Protocol.STORE_ACK_TOKEN + " from Dstore");
 
                         index.getItem(_filename).removeDStore(port);
                     }
                 }
                 //Could timout before ACK received
                 catch (SocketTimeoutException e) {
-                    logger.warning("Timeout waiting for ACK from DStore");
+                    logger.warning("Timeout waiting for ACK from Dstore");
                 }
                 //Close ACK handlers and reset timout no matter what
                 finally {

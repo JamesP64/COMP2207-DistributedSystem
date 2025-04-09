@@ -27,12 +27,12 @@ public class IndexItem {
     }
 
     public void addDStore(int _dStorePort) {
-        logger.info("Adding DStore " + _dStorePort + " to index item");
+        logger.info("Adding Dstore " + _dStorePort + " to index item");
         dStorePorts.add(_dStorePort);
     }
 
     public void removeDStore(int _dStorePort) {
-        logger.info("Removing DStore " + _dStorePort + " from index item");
+        logger.info("Removing Dstore " + _dStorePort + " from index item");
         dStorePorts.remove(_dStorePort);
     }
 

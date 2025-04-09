@@ -1,12 +1,10 @@
 import java.net.*;
 import java.io.*;
 import java.nio.file.Files;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
-public class DStore {
+public class Dstore {
 
     //-----------------------------------------------------------------------------------------------------------------
     //Fields
@@ -19,7 +17,7 @@ public class DStore {
     private int myPort;
 
     //Logger
-    private static final Logger logger = Logger.getLogger(DStore.class.getName());
+    private static final Logger logger = Logger.getLogger(Dstore.class.getName());
 
     //Schedule for heartbeat
     private ScheduledExecutorService scheduler;
@@ -33,12 +31,12 @@ public class DStore {
             long timeout = Long.parseLong(args[2]);
             String fileFolder = args[3];
 
-            DStore dstore = new DStore();
+            Dstore dstore = new Dstore();
             dstore.start(port, controllerPort, timeout, fileFolder);
         } catch (NumberFormatException e) {
             System.out.println("Invalid argument format. Ports and timeout must be numbers.");
         } catch (IOException e) {
-            System.out.println("Failed to start DStore: " + e.getMessage());
+            System.out.println("Failed to start Dstore: " + e.getMessage());
             e.printStackTrace();
         }
     }
@@ -121,6 +119,7 @@ public class DStore {
 
     //-----------------------------------------------------------------------------------------------------------------
     //Operations
+
     //STORE
     private void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
         //Send ACK to client
@@ -164,7 +163,7 @@ public class DStore {
         File removeFile = new File(_filename);
 
         if (!removeFile.exists()) {
-            logger.warning("DStore cannot find file to remove");
+            logger.warning("Dstore cannot find file to remove");
 
             controllerOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN + " " + _filename);
         } else if (removeFile.delete()) {
