@@ -30,7 +30,7 @@ public class Controller {
     //Constructor fields
     private Index index;
     private int R;
-    private int timeout;
+    private long timeout;
     private long rebalance_period;;
 
     //Map with DStore ports and file counts
@@ -100,7 +100,7 @@ public class Controller {
                         logger.info("Sending ping to DStore");
                         dStoreOut.println("ping");
 
-                        socket.setSoTimeout(timeout);
+                        socket.setSoTimeout((int) timeout);
                         String heartbeatMsg = in.readLine();
 
                         //Pong from DStore
@@ -280,7 +280,7 @@ public class Controller {
                 BufferedReader dStoreACKIn = null;
                 Socket dStoreACKSocket = null;
                 try {
-                    serverSocket.setSoTimeout(timeout);
+                    serverSocket.setSoTimeout((int) timeout);
                     dStoreACKSocket = serverSocket.accept();
 
                     dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
@@ -398,7 +398,7 @@ public class Controller {
                 BufferedReader dStoreACKIn = null;
                 Socket dStoreACKSocket = null;
                 try {
-                    serverSocket.setSoTimeout(timeout);
+                    serverSocket.setSoTimeout((int) timeout);
                     dStoreACKSocket = serverSocket.accept();
 
                     dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));

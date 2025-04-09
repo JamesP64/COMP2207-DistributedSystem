@@ -22,7 +22,7 @@ public class DStore {
     //Schedule for heartbeat
     private ScheduledExecutorService scheduler;
 
-    public void start(int _myPort, int _controllerPort, int timeout, String _fileFolder) throws IOException {
+    public void start(int _myPort, int _controllerPort, long timeout, String _fileFolder) throws IOException {
         this.controllerPort = _controllerPort;
         this.fileFolder = _fileFolder;
         this.myPort = _myPort;
