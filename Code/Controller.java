@@ -15,6 +15,9 @@ import java.util.logging.Logger;
 
 public class Controller {
 
+    //-----------------------------------------------------------------------------------------------------------------
+    //Fields
+
     //Server socket
     private ServerSocket serverSocket;
     //Universal In
@@ -33,13 +36,13 @@ public class Controller {
     //Map with DStore ports and file counts
     private HashMap<Integer,Integer> dStores;
 
+    //Maps to hold DStore resources
     private HashMap<Integer, Socket> dStoreSockets = new HashMap<>();
     private HashMap<Integer, PrintWriter> dStoreWriters = new HashMap<>();
     private HashMap<Integer, BufferedReader> dStoreReaders = new HashMap<>();
 
     //Keeping track of ports that have been selected for a load operation
     private List<Integer> portsFromLastLoad;
-
 
     //Schedule for rebalances
     private ScheduledExecutorService rebalanceScheduler;
@@ -49,6 +52,9 @@ public class Controller {
 
     //Logger
     private static final Logger logger = Logger.getLogger(Controller.class.getName());
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Start Method
 
     public void start (int _port, int _R, int _timeout, long _rebalance_period) throws IOException {
         //Sockets
@@ -232,6 +238,9 @@ public class Controller {
             }
         }
     }
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Controller Operations
 
     //JOIN
     private void join(int _port, Socket socket) throws IOException {
@@ -443,6 +452,9 @@ public class Controller {
         dStoreOut.println(Protocol.LIST_TOKEN);
 
     }
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Misc Methods
 
     //Select the R DStores with the least files stored
     private ArrayList<Integer> getEmptyestDStores() {
