@@ -61,6 +61,23 @@ public class Dstore {
         logger.info("Sending " + Protocol.JOIN_TOKEN + " to Controller");
         controllerOut.println(Protocol.JOIN_TOKEN + " " + myPort);
 
+        // Start a thread to listen to controller messages (e.g., heartbeat)
+        new Thread(() -> {
+            try {
+                String msg;
+                while ((msg = controllerIn.readLine()) != null) {
+                    if (msg.equals("ping")) {
+                        logger.info("Received ping from Controller");
+                        controllerOut.println("pong");
+                        logger.info("Sent pong to Controller");
+                    }
+                }
+            } catch (IOException e) {
+                logger.warning("Lost connection to Controller: " + e.getMessage());
+            }
+        }).start();
+
+
         //Listening to clients
         serverSocket = new ServerSocket(myPort);
         while (true) {
@@ -102,10 +119,6 @@ public class Dstore {
                 logger.info("Received " + Protocol.LIST_TOKEN + " from Controller");
 
                 list(clientOut);
-            }
-            //Heartbeat
-            else if (msg.equals("ping")) {
-                controllerOut.println("pong");
             }
             else {
                 logger.severe("Ignored message: " + msg);
