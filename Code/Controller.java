@@ -4,7 +4,6 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -104,7 +103,7 @@ public class Controller {
             }
         }, rebalance_period, rebalance_period, TimeUnit.MILLISECONDS);
 
-        //Heartbeat, to make sure Controller is still connected to DStores
+        //Heartbeat, to make sure Controller is still connected to Dstores
         heartbeatScheduler = Executors.newScheduledThreadPool(1);
         heartbeatScheduler.scheduleAtFixedRate(new Runnable() {
             @Override
@@ -117,7 +116,7 @@ public class Controller {
 
                     try {
                         if (socket.isClosed()) {
-                            logger.warning("Socket is closed for DStore " + port);
+                            logger.warning("Socket is closed for Dstore " + port);
                             continue;
                         }
 
@@ -159,7 +158,7 @@ public class Controller {
 
         //First listen for joins only
         while (dStores.size() < R) {
-            logger.info("Waiting for " + R + " DStores to join");
+            logger.info("Waiting for " + R + " Dstores to join");
             Socket joinSocket = serverSocket.accept();
             BufferedReader joinIn = new BufferedReader(new InputStreamReader(joinSocket.getInputStream()));
             PrintWriter out = new PrintWriter(joinSocket.getOutputStream(), true);
@@ -284,15 +283,15 @@ public class Controller {
         if (!index.addItem(_filename,_filesize)) {
             clientOut.println(Protocol.ERROR_FILE_ALREADY_EXISTS_TOKEN);
         }
-        //Checking if enough DStores have joined
+        //Checking if enough Dstores have joined
         else if (dStores.size() < R) {
             clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }else {
-            //Select DStores
+            //Select Dstores
             ArrayList<Integer> emptyestStores = getEmptyestDStores();
             String ports = listToStatement(emptyestStores);
 
-            //Tell client what DStores to store to
+            //Tell client what Dstores to store to
             logger.info("Sending to client: " + Protocol.STORE_TO_TOKEN + ports);
             clientOut.println(Protocol.STORE_TO_TOKEN + ports);
 
@@ -350,7 +349,7 @@ public class Controller {
 
     //LOAD
     private void load(String _filename) {
-        //First check if enough DStores joined
+        //First check if enough Dstores joined
         if (dStores.size() < R) {
             clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }
@@ -373,7 +372,7 @@ public class Controller {
 
     //RELOAD
     private void reload(String _filename) {
-        //First check if enough DStores joined
+        //First check if enough Dstores joined
         if (dStores.size() < R) {
             clientOut.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }
@@ -481,14 +480,67 @@ public class Controller {
     private void rebalance() {
         portsFromLastLoad.clear();
 
-        dStoreOut.println(Protocol.LIST_TOKEN);
+        HashMap<Integer, List <String>> dstoreLists = new HashMap<>();
+
+        for (Map.Entry<Integer, Integer> port : dStores.entrySet()) {
+            PrintWriter dStoreOut = dStoreWriters.get(port);
+            BufferedReader dStoreIn = dStoreReaders.get(port);
+            Socket socket = dStoreSockets.get(port);
+
+            try {
+                //Send Dstore LIST
+                dStoreOut.println(Protocol.LIST_TOKEN);
+
+                //Set timeout
+                socket.setSoTimeout((int) timeout);
+
+                //Receive message
+                String msg = dStoreIn.readLine();
+                logger.info("Received from Dstore " + port + ": " + msg);
+
+                if(msg.startsWith(Protocol.LIST_TOKEN)) {
+                    //Split the message
+                    String[] parts = msg.split(" ");
+                    String file_list = parts[1];
+
+                    //Process space seperated list into actual list
+                    List<String> processedFileList = processList(file_list);
+
+                    //Save the Dstore and it's file list
+                    dstoreLists.put(port.getKey(),processedFileList);
+                }
+
+                //Reset Timeout
+                socket.setSoTimeout(0);
+            } catch (SocketTimeoutException e) {
+                logger.warning("Timeout waiting for LIST from Dstore " + port);
+            } catch (IOException e) {
+                logger.warning("Error reading LIST from Dstore " + port + ": " + e.getMessage());
+            }
+        }
+
+        //Get every file and its Dstores
+        HashMap<String, List<Integer>> fileLocations = new HashMap<>();
+
+        //Every file
+        List<String> files = index.listAsObject();
+
+        //Put each one in list with Dstores
+        for (String file : files) {
+            fileLocations.put(file, index.getItem(file).getDStores());
+        }
+
+        //Get the adds and removes for each dstore
+        Map<Integer, Pair<List<String>, List<String>>> plannedRebalances = reviseAllocations(dstoreLists, fileLocations, index, dStores);
+
+        //TODO: This is just the ones each dstore needs, need to logic on figuring who sends what
 
     }
 
     //-----------------------------------------------------------------------------------------------------------------
     //Misc Methods
 
-    //Select the R DStores with the least files stored
+    //Select the R Dstores with the least files stored
     private ArrayList<Integer> getEmptyestDStores() {
         ArrayList<Integer> leastStores = new ArrayList<>();
         HashMap<Integer, Integer> copy = new HashMap<>(dStores);
@@ -512,7 +564,7 @@ public class Controller {
         return leastStores;
     }
 
-    //Turn a list of DStores to a statement for the client
+    //Turn a list of Dstores to a statement for the client
     private String listToStatement(ArrayList<Integer> _ports) {
         StringBuilder statementBuilder = new StringBuilder();
 
@@ -522,5 +574,205 @@ public class Controller {
 
         return statementBuilder.toString();
     }
+
+    //Takes a space seperated list and creates a List object
+    private List<String> processList (String _files) {
+        List<String> list = new ArrayList<>();
+        String[] parts = _files.split(" ");
+        for (String part : parts) {
+            list.add(part);
+        }
+        return list;
+    }
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Rebalance help
+
+    // Takes 4 parameters:
+    // dstores - A list of each dstore port and the files it contains
+    // files - A list of each file name and the dstores it's stored within
+    // index - The current state of the index
+    // fileCounts - A list of each dstore port and the number of files it contains
+    //
+    //The function loop doing shifts, removing a file from a full store, and adding a file to an empty file
+    //Once the stores are balanced, it returns the moves necessary to reach the balanced state for each Dstore
+    private  Map<Integer, Pair<List<String>, List<String>>> reviseAllocations (HashMap<Integer,List<String>> _dstores, HashMap<String, List<Integer>> _files, Index _index, HashMap<Integer,Integer> _fileCounts) {
+        HashMap<Integer,List<String>> tempDstores = _dstores;
+        HashMap<String, List<Integer>> tempFiles = _files;
+        Index tempIndex = _index;
+        HashMap<Integer,Integer> tempFileCounts = _fileCounts;
+
+        Map<Integer, List<String>> filesToSend = new HashMap<>();
+        Map<Integer, List<String>> filesToRemove = new HashMap<>();
+
+        while (true) {
+            //Find the Dstore with the most files
+            int fullestStore = findFullestStore(tempDstores);
+            //Find the file within it that's held by the most stores
+            String commonestFile = findCommonestFile(tempDstores.get(fullestStore));
+
+            //Remove the most widespread file from the fullest store
+            //But first check that file is stored by enough Dstores
+            if (tempIndex.getItem(commonestFile).getDStores().size() > R) {
+                tempDstores.get(fullestStore).remove(commonestFile);
+                if (filesToRemove.get(fullestStore) == null) {
+                    List<String> newList = new ArrayList<>();
+                    newList.add(commonestFile);
+                    filesToRemove.put(fullestStore, newList);
+                    tempFileCounts.put(fullestStore, tempFileCounts.get(fullestStore) - 1);
+                }else {
+                    if (!filesToRemove.get(fullestStore).contains(commonestFile)) {
+                        filesToRemove.get(fullestStore).add(commonestFile);
+                    }
+                }
+            }
+
+            //Find the Dstore with the least files
+            int emptyestStore = findEmptyestStore(tempDstores);
+            //Find the file with the least Dstores
+            String rarestFile = findRarestFile(tempFiles);
+
+            //Add the rarest file to the emptyest store
+            //But first check that file won't be over stored
+            if(tempIndex.getItem(rarestFile).getDStores().size() < R) {
+                tempDstores.get(emptyestStore).add(rarestFile);
+                if (filesToSend.get(emptyestStore) == null) {
+                    List<String> newList = new ArrayList<>();
+                    newList.add(rarestFile);
+                    filesToSend.put(emptyestStore, newList);
+                    tempFileCounts.put(emptyestStore, tempFileCounts.get(emptyestStore) + 1);
+                }else {
+                    if (!filesToSend.get(emptyestStore).contains(rarestFile)) {
+                        filesToSend.get(emptyestStore).add(rarestFile);
+                    }
+                }
+            }
+
+            //Check if we can stop rebalancing
+            if (
+                  findMinVal(tempFileCounts) >= calculateLowerBound() &&
+                  findMaxVal(tempFileCounts) <= calculateUpperBound()
+            ) {
+                break;
+            }
+        }
+
+        Map<Integer, Pair<List<String>, List<String>>> result = new HashMap<>();
+        for (Integer port : tempDstores.keySet()) {
+            List<String> toSend = filesToSend.getOrDefault(port, new ArrayList<>());
+            List<String> toRemove = filesToRemove.getOrDefault(port, new ArrayList<>());
+            result.put(port, new Pair<>(toSend, toRemove));
+        }
+
+        return result;
+
+
+    }
+
+    //Finds the Dstore that is holding the most files
+    private int findFullestStore(HashMap<Integer,List<String>> _dstores) {
+        int fullestStore = 0;
+        for (Map.Entry<Integer, List<String>> dstore : _dstores.entrySet()) {
+            if (fullestStore < dstore.getValue().size()) {
+                fullestStore = dstore.getKey();
+            }
+        }
+        return fullestStore;
+    }
+
+    //Finds the file that is most widespread out of a list of files
+    private String findCommonestFile(List<String> _files) {
+        String fullestFile = null;
+        int fullestFileDstores = 0;
+        for (String file : _files) {
+            if (index.getItem(file).getDStores().size() > fullestFileDstores) {
+                fullestFile = file;
+                fullestFileDstores = index.getItem(file).getDStores().size();
+            }
+        }
+        return fullestFile;
+    }
+
+    //Finds the Dstore that is holding the least files
+    private int findEmptyestStore(HashMap<Integer,List<String>> _dstores) {
+        int emptyestStore = Integer.MAX_VALUE;
+        for (Map.Entry<Integer, List<String>> dstore : _dstores.entrySet()) {
+            if (emptyestStore > dstore.getValue().size()) {
+                emptyestStore = dstore.getKey();
+            }
+        }
+        return emptyestStore;
+    }
+
+    //Finds the file that is held by the least Dstores
+    private String findRarestFile(HashMap<String,List<Integer>> _files) {
+        String rarestFile = null;
+        int rarestFileDstoresNum = Integer.MAX_VALUE;
+        for (Map.Entry<String, List<Integer>> file : _files.entrySet()) {
+            if (rarestFileDstoresNum > index.getItem(file.getKey()).getDStores().size()) {
+                rarestFile = file.getKey();
+                rarestFileDstoresNum = index.getItem(file.getKey()).getDStores().size();
+            }
+        }
+        return rarestFile;
+    }
+
+    private double calculateLowerBound() {
+        int totalFiles = index.getTotalFiles();
+        int totalDstores = dStores.size();
+        int RFN = (R*totalFiles)/totalDstores;
+        return Math.floor(RFN);
+    }
+
+    private double calculateUpperBound() {
+        int totalFiles = index.getTotalFiles();
+        int totalDstores = dStores.size();
+        int RFN = (R*totalFiles)/totalDstores;
+        return Math.ceil(RFN);
+    }
+
+    public Integer findMinVal(HashMap<Integer, Integer> _fileCounts) {
+        Integer minKey = null;
+        int minValue = Integer.MAX_VALUE;
+
+        for (Map.Entry<Integer, Integer> entry : _fileCounts.entrySet()) {
+            if (entry.getValue() < minValue) {
+                minValue = entry.getValue();
+                minKey = entry.getKey();
+            }
+        }
+
+        return minValue;
+    }
+
+    public Integer findMaxVal(HashMap<Integer, Integer> tempFileCounts) {
+        Integer maxKey = null;
+        int maxValue = Integer.MIN_VALUE;
+
+        for (Map.Entry<Integer, Integer> entry : tempFileCounts.entrySet()) {
+            if (entry.getValue() > maxValue) {
+                maxValue = entry.getValue();
+                maxKey = entry.getKey();
+            }
+        }
+
+        return maxValue;
+    }
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Pair
+    public class Pair<A, B> {
+        public A first;
+        public B second;
+
+        public Pair(A first, B second) {
+            this.first = first;
+            this.second = second;
+        }
+    }
+
+
+
+
 
 }

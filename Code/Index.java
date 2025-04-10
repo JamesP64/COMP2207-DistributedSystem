@@ -64,6 +64,26 @@ public class Index {
         return list.toString().trim();
     }
 
+    public List<String> listAsObject() {
+        List<String> list = new ArrayList<>();
+        for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
+            if (entry.getValue().getFileState().equals(FileState.State.store_complete)) {
+                list.add(entry.getKey());
+            }
+        }
+        return list;
+    }
+
+    public int getTotalFiles() {
+        int i = 0;
+        for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
+            if (entry.getValue().getFileState().equals(FileState.State.store_complete)) {
+                i++;
+            }
+        }
+        return i;
+    }
+
     //Unregister
     //Remove the port from all indexItems
     public void unregister(int _port) {
