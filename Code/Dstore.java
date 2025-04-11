@@ -1,6 +1,10 @@
 import java.net.*;
 import java.io.*;
 import java.nio.file.Files;
+import java.sql.Array;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.logging.Logger;
 
@@ -120,6 +124,24 @@ public class Dstore {
 
                 list(clientOut);
             }
+            //REBALANCE
+            else if (msg.startsWith(Protocol.REBALANCE_TOKEN)) {
+                logger.info("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
+
+                rebalance(msg);
+            }
+            // REBALANCE_STORE
+            else if (msg.startsWith(Protocol.REBALANCE_STORE_TOKEN)) {
+                logger.info("Received " + Protocol.REBALANCE_STORE_TOKEN + " from another Dstore");
+
+                String[] parts = msg.split(" ");
+                String filename = parts[1];
+                int filesize = Integer.parseInt(parts[2]);
+
+                clientOut.println("ACK");
+
+                receiveFile(filename, filesize, clientSocket);
+            }
             else {
                 logger.severe("Ignored message: " + msg);
             }
@@ -202,6 +224,139 @@ public class Dstore {
 
         clientOut.println(Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
     }
+
+    //REBALANCE
+    private void rebalance(String _message) {
+        //----------------Cut off token----------------
+        _message.replace("REBALANCE ", "");
+
+        Map<String, int[]> sendMap = new HashMap<>();
+        String[] removeArr;
+
+        //----------------Parse where to send files----------------
+        if (_message.charAt(0) == 0) {
+            _message.replace("0 ", "");
+        }
+        else {
+            //Parse number of files to send
+            int numFilesToSend = _message.charAt(0);
+            _message.replace(numFilesToSend + " ", "");
+
+            for (int i = 0; i < numFilesToSend; i++) {
+                //Parse filename
+                String filename = _message.split(" ", 2)[0];
+                _message.replace(filename + "", "");
+
+                //Parse number of destinations
+                int numDestinations = Integer.parseInt(_message.split(" ", 2)[0]);
+                _message.replace(numDestinations + "", "");
+                //Create array of destinations
+                int[] destArr = new int[numDestinations];
+
+                //Populate array by parsing destinations
+                for (int j = 0; j < numDestinations; j++) {
+                    int destination = Integer.parseInt(_message.split(" ", 2)[0]);
+                    _message.replace(destination + "", "");
+
+                    destArr[j] = destination;
+                }
+
+                //Add file to sendMap
+                sendMap.put(filename,destArr);
+            }
+        }
+
+        //----------------Parse which files to remove----------------
+        int numFilesToRemove = _message.charAt(0);
+        _message.replace(numFilesToRemove + " ", "");
+        //Array that contains the files to remove
+        removeArr = new String[numFilesToRemove];
+        for (int i = 0; i < numFilesToRemove; i++) {
+            String filename = (_message.split(" ", 2)[0]);
+            _message.replace(filename + "", "");
+
+            removeArr[i] = filename;
+        }
+
+        //----------------Send files to other DStores----------------
+        for (Map.Entry<String, int[]> entry : sendMap.entrySet()) {
+            String filename = entry.getKey();
+            int[] destinations = entry.getValue();
+
+            File file = new File(fileFolder, filename);
+
+            // Send to each destination DStore
+            for (int port : destinations) {
+                try {
+                    sendFileToDStore(file, port);
+                } catch (IOException e) {
+                    System.err.println("Failed to send file " + filename + " to DStore " + port + ": " + e.getMessage());
+                }
+            }
+        }
+
+        //----------------Remove the files----------------
+        for (String filename : removeArr) {
+            File file = new File(fileFolder, filename);
+            file.delete();
+        }
+
+        //----------------Tell controller remove is complete----------------
+        controllerOut.println(Protocol.REBALANCE_COMPLETE_TOKEN);
+
+    }
+
+    //RECEIVE
+    private void receiveFile(String _filename, long _filesize, Socket socket) throws IOException {
+        InputStream in = socket.getInputStream();
+        File file = new File(fileFolder, _filename);
+        FileOutputStream fileOut = new FileOutputStream(file);
+
+        byte[] buffer = new byte[4096];
+        int bytesRead;
+        int totalRead = 0;
+
+        while (totalRead < _filesize && (bytesRead = in.read(buffer)) != -1) {
+            fileOut.write(buffer, 0, bytesRead);
+            totalRead += bytesRead;
+        }
+
+        fileOut.close();
+        logger.info("File " + _filename + " received and saved.");
+    }
+
+    private void sendFileToDStore(File file, int port) throws IOException {
+        Socket socket = new Socket("localhost", port);
+        OutputStream out = socket.getOutputStream();
+        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        PrintWriter writer = new PrintWriter(out, true);
+
+        writer.println(Protocol.REBALANCE_STORE_TOKEN + " " + file.getName() + " " + file.length());
+
+        String response = in.readLine();
+        if (!"ACK".equals(response)) {
+            System.err.println("Did not receive ACK from DStore " + port + ", got: " + response);
+            socket.close();
+            return;
+        }
+
+        FileInputStream fileIn = new FileInputStream(file);
+        byte[] buffer = new byte[4096];
+        int count;
+        while ((count = fileIn.read(buffer)) > 0) {
+            out.write(buffer, 0, count);
+        }
+
+        fileIn.close();
+        socket.close();
+    }
+
+
+
+
+
+
+
 
 
 }

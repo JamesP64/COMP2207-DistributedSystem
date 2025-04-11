@@ -43,6 +43,8 @@ public class Controller {
     //Keeping track of ports that have been selected for a load operation
     private List<Integer> portsFromLastLoad;
 
+    Map<Integer, Pair<List<String>, List<String>>> plannedRebalances;
+
     //Schedule for rebalances
     private ScheduledExecutorService rebalanceScheduler;
 
@@ -478,8 +480,10 @@ public class Controller {
 
     //REBALANCE
     private void rebalance() {
+        //----------------------------------Reset ports from last load command----------------------------------
         portsFromLastLoad.clear();
 
+        //----------------------------------Plan the Actions needed to rebalance stores----------------------------------
         HashMap<Integer, List <String>> dstoreLists = new HashMap<>();
 
         for (Map.Entry<Integer, Integer> port : dStores.entrySet()) {
@@ -531,10 +535,43 @@ public class Controller {
         }
 
         //Get the adds and removes for each dstore
-        Map<Integer, Pair<List<String>, List<String>>> plannedRebalances = reviseAllocations(dstoreLists, fileLocations, index, dStores);
+        plannedRebalances = reviseAllocations(dstoreLists, fileLocations, index, dStores);
 
-        //TODO: This is just the ones each dstore needs, need to logic on figuring who sends what
+        //----------------------------------Get a full REBALANCE statement for each dstore----------------------------------
+        Map<Integer,String> fullStatements = generateRebalanceStatements();
 
+        //----------------------------------Send the statements----------------------------------
+        for (Map.Entry<Integer,String> entry: fullStatements.entrySet()) {
+            //Send
+            dStoreWriters.get(entry.getKey()).println(entry.getValue());
+
+            //Wait for Complete
+            int dstorePort = entry.getKey();
+            BufferedReader reader = dStoreReaders.get(dstorePort);
+            try {
+                dStoreSockets.get(entry.getKey()).setSoTimeout((int) timeout);
+
+                String response = reader.readLine();
+                if (response != null && response.equals(Protocol.REBALANCE_COMPLETE_TOKEN)) {
+                    logger.info("Received REBALANCE_COMPLETE from Dstore " + dstorePort);
+
+                    //Update index
+                    List<String> adds = plannedRebalances.get(dstorePort).first;
+                    List<String> removes = plannedRebalances.get(dstorePort).second;
+                    updateIndex(dstorePort,adds,removes);
+                } else {
+                    logger.warning("Unexpected response from Dstore " + dstorePort + ": " + response);
+                }
+
+                // Reset timeout
+                dStoreSockets.get(dstorePort).setSoTimeout(0);
+
+            } catch (SocketTimeoutException e) {
+                logger.warning("Timeout waiting for REBALANCE_COMPLETE from Dstore " + dstorePort);
+            } catch (IOException e) {
+                logger.warning("Error reading from Dstore " + dstorePort + ": " + e.getMessage());
+            }
+        }
     }
 
     //-----------------------------------------------------------------------------------------------------------------
@@ -587,6 +624,105 @@ public class Controller {
 
     //-----------------------------------------------------------------------------------------------------------------
     //Rebalance help
+
+    //Get a full REBALANCE statement for each dstore
+    private Map<Integer,String> generateRebalanceStatements() {
+        //Holds a sender, with list of files and places to send to
+        Map<Integer, List<Pair<String,Integer>>> senders = new HashMap<>();
+        for (Map.Entry<Integer, Pair<List<String>, List<String>>> port : plannedRebalances.entrySet()) {
+            Integer destination = port.getKey();
+            List<String> wantedFiles = port.getValue().first;
+
+            for (String wantedFile : wantedFiles) {
+                // Get the first store that has the wanted file
+                int sender = index.getItem(wantedFile).getDStores().get(0);
+
+                // Get the list for this sender, or create a new one
+                senders.computeIfAbsent(sender, k -> new ArrayList<>())
+                        .add(new Pair<>(wantedFile, destination));
+            }
+        }
+
+        //Group the files so we have a list of destinations per file
+        Map<Integer, List<Pair<String, List<Integer>>>> groupedSenders = new HashMap<>();
+        for (Map.Entry<Integer, List<Pair<String, Integer>>> entry : senders.entrySet()) {
+            Integer sender = entry.getKey();
+            Map<String, List<Integer>> fileToDestinations = new HashMap<>();
+
+            for (Pair<String, Integer> fileDest : entry.getValue()) {
+                String file = fileDest.first;
+                Integer dest = fileDest.second;
+
+                fileToDestinations
+                        .computeIfAbsent(file, k -> new ArrayList<>())
+                        .add(dest);
+            }
+
+            // Convert fileToDestinations to list of Pair<String, List<Integer>>
+            List<Pair<String, List<Integer>>> groupedList = new ArrayList<>();
+            for (Map.Entry<String, List<Integer>> fileEntry : fileToDestinations.entrySet()) {
+                groupedList.add(new Pair<>(fileEntry.getKey(), fileEntry.getValue()));
+            }
+
+            groupedSenders.put(sender, groupedList);
+        }
+
+        //Create the send statements
+        Map<Integer, String> sendStatements = new HashMap<>();
+        for (Map.Entry<Integer, List<Pair<String, List<Integer>>>> groupedSender : groupedSenders.entrySet())  {
+            StringBuilder statement = new StringBuilder();
+            int numberOfFilesToSend = groupedSender.getValue().size();
+            statement.append(numberOfFilesToSend);
+
+            List<Pair<String, List<Integer>>> sendList = groupedSender.getValue();
+            for (Pair<String, List<Integer>> pair : sendList) {
+                String filename = pair.first;
+                List<Integer> destinations = pair.second;
+                int destinationsNum = destinations.size();
+
+                StringBuilder fileToSend = new StringBuilder();
+                fileToSend.append(filename + " " + destinationsNum);
+
+                for (Integer destination : destinations) {
+                    fileToSend.append(" " + destination);
+                }
+                statement.append(" " + fileToSend);
+            }
+
+            sendStatements.put(groupedSender.getKey(), String.valueOf(statement));
+        }
+
+        //Create the remove statements
+        Map<Integer, String> removeStatements = new HashMap<>();
+        for (Map.Entry<Integer, Pair<List<String>, List<String>>> port : plannedRebalances.entrySet()) {
+            int filesToRemoveCount = 0;
+            StringBuilder removeStatement = new StringBuilder();
+            //Count the number of files and build list of files
+            for (String filename : port.getValue().first) {
+                removeStatement.append(" " + filename);
+                filesToRemoveCount++;
+            }
+            //Put into map to store for each port
+            removeStatements.put(port.getKey(), new String(String.valueOf(filesToRemoveCount) + removeStatement));
+        }
+
+        //Make a full statement for each Dstore
+        Map<Integer,String> fullStatements = new HashMap<>();
+        for (Map.Entry<Integer,Integer> dstore : dStores.entrySet()) {
+            StringBuilder fullStatement = new StringBuilder();
+            fullStatement.append(Protocol.REBALANCE_TOKEN).append(" ");
+
+            // Always include a send part, defaulting to "0"
+            fullStatement.append(sendStatements.getOrDefault(dstore.getKey(), "0")).append(" ");
+
+            // Include remove part if any
+            fullStatement.append(removeStatements.getOrDefault(dstore.getKey(), "0"));
+
+            fullStatements.put(dstore.getKey(), fullStatement.toString().trim());
+        }
+
+        return fullStatements;
+    }
 
     // Takes 4 parameters:
     // dstores - A list of each dstore port and the files it contains
@@ -717,6 +853,7 @@ public class Controller {
         return rarestFile;
     }
 
+    //Find the lower bound on how many files each Dstore should store
     private double calculateLowerBound() {
         int totalFiles = index.getTotalFiles();
         int totalDstores = dStores.size();
@@ -724,6 +861,7 @@ public class Controller {
         return Math.floor(RFN);
     }
 
+    //Find the upper bound on how many files each Dstore should store
     private double calculateUpperBound() {
         int totalFiles = index.getTotalFiles();
         int totalDstores = dStores.size();
@@ -731,6 +869,7 @@ public class Controller {
         return Math.ceil(RFN);
     }
 
+    //Find the number of files the emptyest Dstore is holding
     public Integer findMinVal(HashMap<Integer, Integer> _fileCounts) {
         Integer minKey = null;
         int minValue = Integer.MAX_VALUE;
@@ -745,6 +884,7 @@ public class Controller {
         return minValue;
     }
 
+    //Find the number of files the fullest Dstore is holding
     public Integer findMaxVal(HashMap<Integer, Integer> tempFileCounts) {
         Integer maxKey = null;
         int maxValue = Integer.MIN_VALUE;
@@ -757,6 +897,16 @@ public class Controller {
         }
 
         return maxValue;
+    }
+
+    //Update the index with adds and removes
+    private void updateIndex(int _port, List<String> _adds, List<String> _removes) {
+       for (String add : _adds) {
+           index.getItem(add).removeDStore(_port);
+       }
+        for (String remove : _removes) {
+            index.getItem(remove).removeDStore(_port);
+        }
     }
 
     //-----------------------------------------------------------------------------------------------------------------
