@@ -26,6 +26,8 @@ public class Dstore {
     //Schedule for heartbeat
     private ScheduledExecutorService scheduler;
 
+
+
     //-----------------------------------------------------------------------------------------------------------------
     //Main
     public static void main(String[] args) {
@@ -44,6 +46,8 @@ public class Dstore {
             e.printStackTrace();
         }
     }
+
+
 
     //-----------------------------------------------------------------------------------------------------------------
     //Start
@@ -165,6 +169,8 @@ public class Dstore {
         }
     }
 
+
+
     //-----------------------------------------------------------------------------------------------------------------
     //Operations
 
@@ -242,87 +248,54 @@ public class Dstore {
     //REBALANCE
     private void rebalance(String _message) {
         //----------------Cut off token----------------
-        _message.replace("REBALANCE ", "");
+        _message = _message.replace("REBALANCE ", "").trim();
+
+        //----------------Split into tokens----------------
+        String[] tokens = _message.split(" ");
+        int index = 0;
 
         Map<String, int[]> sendMap = new HashMap<>();
-        String[] removeArr;
 
-        //----------------Parse where to send files----------------
-        if (_message.charAt(0) == 0) {
-            _message.replace("0 ", "");
-            logger.info("No files to send");
-        } else {
-            //Parse number of files to send
-            int numFilesToSend = _message.charAt(0);
-            _message.replace(numFilesToSend + " ", "");
-
-            for (int i = 0; i < numFilesToSend; i++) {
-                //Parse filename
-                String filename = _message.split(" ", 2)[0];
-                _message.replace(filename + "", "");
-
-                //Parse number of destinations
-                int numDestinations = Integer.parseInt(_message.split(" ", 2)[0]);
-                _message.replace(numDestinations + "", "");
-                //Create array of destinations
-                int[] destArr = new int[numDestinations];
-
-                //Populate array by parsing destinations
-                for (int j = 0; j < numDestinations; j++) {
-                    int destination = Integer.parseInt(_message.split(" ", 2)[0]);
-                    _message.replace(destination + "", "");
-
-                    destArr[j] = destination;
-                }
-
-                //Add file to sendMap
-                sendMap.put(filename,destArr);
-
+        //----------------Parse where to send files-----------------
+        int numToSend = Integer.parseInt(tokens[index++]);
+        for (int i = 0; i < numToSend; i++) {
+            String filename = tokens[index++];
+            int numDest = Integer.parseInt(tokens[index++]);
+            int[] destinations = new int[numDest];
+            for (int j = 0; j < numDest; j++) {
+                destinations[j] = Integer.parseInt(tokens[index++]);
             }
+            sendMap.put(filename, destinations);
+        }
 
-            //----------------Send files to other DStores----------------
-            for (Map.Entry<String, int[]> entry : sendMap.entrySet()) {
-                String filename = entry.getKey();
-                int[] destinations = entry.getValue();
-
-                File file = new File(fileFolder, filename);
-
-                // Send to each destination DStore
-                for (int port : destinations) {
-                    try {
-                        sendFileToDStore(file, port);
-                    } catch (IOException e) {
-                        System.err.println("Failed to send file " + filename + " to DStore " + port + ": " + e.getMessage());
-                    }
+        //----------------Send files to other DStores----------------
+        for (Map.Entry<String, int[]> entry : sendMap.entrySet()) {
+            File file = new File(fileFolder, entry.getKey());
+            // Send to each destination DStore
+            for (int port : entry.getValue()) {
+                try {
+                    sendFileToDStore(file, port);
+                } catch (IOException e) {
+                    logger.warning("Failed to send file " + file.getName() + " to Dstore " + port + ": " + e.getMessage());
                 }
             }
         }
 
         //----------------Parse which files to remove----------------
-        int numFilesToRemove = _message.charAt(0);
-        if (numFilesToRemove == 0) {
-            logger.info("No files to remove");
-        }else {
-            _message.replace(numFilesToRemove + " ", "");
-            //Array that contains the files to remove
-            removeArr = new String[numFilesToRemove];
-            for (int i = 0; i < numFilesToRemove; i++) {
-                String filename = (_message.split(" ", 2)[0]);
-                _message.replace(filename + "", "");
-
-                removeArr[i] = filename;
-            }
-
-            //----------------Remove the files----------------
-            for (String filename : removeArr) {
-                File file = new File(fileFolder, filename);
-                file.delete();
+        int numToRemove = Integer.parseInt(tokens[index++]);
+        //----------------Remove the files----------------
+        for (int i = 0; i < numToRemove; i++) {
+            String filename = tokens[index++];
+            File file = new File(fileFolder, filename);
+            if (file.delete()) {
+                logger.info("Deleted file: " + filename);
+            } else {
+                logger.warning("Failed to delete file: " + filename);
             }
         }
 
         //----------------Tell controller remove is complete----------------
         controllerOut.println(Protocol.REBALANCE_COMPLETE_TOKEN);
-
     }
 
     //RECEIVE
@@ -344,6 +317,11 @@ public class Dstore {
         logger.info("File " + _filename + " received and saved.");
     }
 
+
+    //-----------------------------------------------------------------------------------------------------------------
+    //Misc Methods
+
+    //Send a file to another DStore
     private void sendFileToDStore(File file, int port) throws IOException {
         Socket socket = new Socket("localhost", port);
         OutputStream out = socket.getOutputStream();
@@ -353,7 +331,7 @@ public class Dstore {
         writer.println(Protocol.REBALANCE_STORE_TOKEN + " " + file.getName() + " " + file.length());
 
         String response = in.readLine();
-        if (!"ACK".equals(response)) {
+        if (!response.equals("ACK")) {
             System.err.println("Did not receive ACK from DStore " + port + ", got: " + response);
             socket.close();
             return;
