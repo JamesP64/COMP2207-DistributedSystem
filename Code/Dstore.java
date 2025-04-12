@@ -70,10 +70,23 @@ public class Dstore {
             try {
                 String msg;
                 while ((msg = controllerIn.readLine()) != null) {
+                    logger.info("Received from Controller: " + msg);
+
                     if (msg.equals("ping")) {
-                        logger.info("Received ping from Controller");
                         controllerOut.println("pong");
                         logger.info("Sent pong to Controller");
+                    } else if (msg.startsWith(Protocol.LIST_TOKEN)) {
+                        logger.info("Received " + Protocol.LIST_TOKEN + " from Controller");
+                        list(controllerOut);
+                    } else if (msg.startsWith(Protocol.REBALANCE_TOKEN)) {
+                        logger.info("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
+                        rebalance(msg);
+                    } else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
+                        logger.info("Received " + Protocol.REMOVE_TOKEN + " from Controller");
+                        String[] parts = msg.split(" ");
+                        remove(parts[1]);
+                    } else {
+                        logger.warning("Unknown message from Controller: " + msg);
                     }
                 }
             } catch (IOException e) {
@@ -211,7 +224,7 @@ public class Dstore {
     }
 
     //LIST
-    private void list(PrintWriter clientOut) {
+    private void list(PrintWriter out) {
         File folder = new File(fileFolder);
         File[] files = folder.listFiles();
 
@@ -222,7 +235,8 @@ public class Dstore {
             }
         }
 
-        clientOut.println(Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
+        logger.info("Sending " + Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
+        out.println(Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
     }
 
     //REBALANCE
@@ -236,8 +250,8 @@ public class Dstore {
         //----------------Parse where to send files----------------
         if (_message.charAt(0) == 0) {
             _message.replace("0 ", "");
-        }
-        else {
+            logger.info("No files to send");
+        } else {
             //Parse number of files to send
             int numFilesToSend = _message.charAt(0);
             _message.replace(numFilesToSend + " ", "");
@@ -263,42 +277,47 @@ public class Dstore {
 
                 //Add file to sendMap
                 sendMap.put(filename,destArr);
+
+            }
+
+            //----------------Send files to other DStores----------------
+            for (Map.Entry<String, int[]> entry : sendMap.entrySet()) {
+                String filename = entry.getKey();
+                int[] destinations = entry.getValue();
+
+                File file = new File(fileFolder, filename);
+
+                // Send to each destination DStore
+                for (int port : destinations) {
+                    try {
+                        sendFileToDStore(file, port);
+                    } catch (IOException e) {
+                        System.err.println("Failed to send file " + filename + " to DStore " + port + ": " + e.getMessage());
+                    }
+                }
             }
         }
 
         //----------------Parse which files to remove----------------
         int numFilesToRemove = _message.charAt(0);
-        _message.replace(numFilesToRemove + " ", "");
-        //Array that contains the files to remove
-        removeArr = new String[numFilesToRemove];
-        for (int i = 0; i < numFilesToRemove; i++) {
-            String filename = (_message.split(" ", 2)[0]);
-            _message.replace(filename + "", "");
+        if (numFilesToRemove == 0) {
+            logger.info("No files to remove");
+        }else {
+            _message.replace(numFilesToRemove + " ", "");
+            //Array that contains the files to remove
+            removeArr = new String[numFilesToRemove];
+            for (int i = 0; i < numFilesToRemove; i++) {
+                String filename = (_message.split(" ", 2)[0]);
+                _message.replace(filename + "", "");
 
-            removeArr[i] = filename;
-        }
-
-        //----------------Send files to other DStores----------------
-        for (Map.Entry<String, int[]> entry : sendMap.entrySet()) {
-            String filename = entry.getKey();
-            int[] destinations = entry.getValue();
-
-            File file = new File(fileFolder, filename);
-
-            // Send to each destination DStore
-            for (int port : destinations) {
-                try {
-                    sendFileToDStore(file, port);
-                } catch (IOException e) {
-                    System.err.println("Failed to send file " + filename + " to DStore " + port + ": " + e.getMessage());
-                }
+                removeArr[i] = filename;
             }
-        }
 
-        //----------------Remove the files----------------
-        for (String filename : removeArr) {
-            File file = new File(fileFolder, filename);
-            file.delete();
+            //----------------Remove the files----------------
+            for (String filename : removeArr) {
+                File file = new File(fileFolder, filename);
+                file.delete();
+            }
         }
 
         //----------------Tell controller remove is complete----------------

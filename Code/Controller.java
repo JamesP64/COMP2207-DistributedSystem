@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 
@@ -30,7 +31,7 @@ public class Controller {
     private Index index;
     private int R;
     private long timeout;
-    private long rebalance_period;;
+    private long rebalance_period;
 
     //Map with Dstore ports and file counts
     private HashMap<Integer,Integer> dStores;
@@ -43,7 +44,12 @@ public class Controller {
     //Keeping track of ports that have been selected for a load operation
     private List<Integer> portsFromLastLoad;
 
+    //Keep track of what rebalances need to be done
     Map<Integer, Pair<List<String>, List<String>>> plannedRebalances;
+
+    //Queue requests during rebalance
+    private volatile boolean isRebalancing = false;
+    private Queue<Socket> requestQueue = new LinkedList<>();
 
     //Schedule for rebalances
     private ScheduledExecutorService rebalanceScheduler;
@@ -98,7 +104,9 @@ public class Controller {
             @Override
             public void run() {
                 try {
-                    rebalance();
+                    if (dStores.size() >= R) {
+                        rebalance();
+                    }
                 } catch (Exception e) {
                     logger.severe("Exception during rebalance: " + e.getMessage());
                 }
@@ -185,81 +193,90 @@ public class Controller {
         while (true) {
             logger.info("Opening socket to receive messages");
             Socket incomingSocket = serverSocket.accept();
-            in = new BufferedReader(new InputStreamReader(incomingSocket.getInputStream()));
-            PrintWriter out = new PrintWriter(incomingSocket.getOutputStream(), true);
 
-            String msg = in.readLine();
-
-            //JOIN
-            if (msg.startsWith(Protocol.JOIN_TOKEN)) {
-                logger.info("Received: " + Protocol.JOIN_TOKEN);
-                dStoreOut = out;
-
-                //Split the message
-                String[] parts = msg.split(" ");
-                int dstorePort = Integer.parseInt(parts[1]);
-
-                //Dstore joins
-                join(dstorePort, incomingSocket);
-            }
-            //STORE
-            else if (msg.startsWith(Protocol.STORE_TOKEN)) {
-                logger.info("Received: " + Protocol.STORE_TOKEN);
-                clientOut = out;
-
-                //Split the message
-                String[] parts = msg.split(" ");
-                String filename = (parts[1]);
-                int filesize = Integer.parseInt(parts[2]);
-
-                //Store
-                store(filename,filesize);
-
-                incomingSocket.close();
-            }
-            //LOAD
-            else if (msg.startsWith(Protocol.LOAD_TOKEN)) {
-                logger.info("Received: " + Protocol.STORE_TOKEN);
-                clientOut = out;
-
-                //Split the message
-                String[] parts = msg.split(" ");
-                String filename = (parts[1]);
-
-                //Load
-                load(filename);
-            }
-            //RELOAD
-            else if (msg.startsWith(Protocol.RELOAD_TOKEN)) {
-                logger.info("Received: " + Protocol.RELOAD_TOKEN);
-
-                clientOut = out;
-
-                //Split the message
-                String[] parts = msg.split(" ");
-                String filename = (parts[1]);
-
-                //Reload
-                reload(filename);
-            }
-            //REMOVE
-            else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
-                logger.info("Received: " + Protocol.REMOVE_TOKEN);
-                clientOut = out;
-
-                //Split the message
-                String[] parts = msg.split(" ");
-                String filename = (parts[1]);
-
-                remove(filename);
-            }
-            //LIST
-            else if (msg.startsWith(Protocol.LIST_TOKEN)) {
-                list();
+            if (isRebalancing) {
+                logger.info("Rebalance in progress. Queuing request.");
+                requestQueue.add(incomingSocket);
             } else {
-                logger.severe("Ignored message: " + msg);
-                incomingSocket.close();
+                handleRequest(incomingSocket);
             }
+        }
+    }
+
+    private void handleRequest(Socket incomingSocket) throws IOException {
+        BufferedReader in = new BufferedReader(new InputStreamReader(incomingSocket.getInputStream()));
+        PrintWriter out = new PrintWriter(incomingSocket.getOutputStream(), true);
+        String msg = in.readLine();;
+
+        //JOIN
+        if (msg.startsWith(Protocol.JOIN_TOKEN)) {
+            logger.info("Received: " + Protocol.JOIN_TOKEN);
+            dStoreOut = out;
+
+            //Split the message
+            String[] parts = msg.split(" ");
+            int dstorePort = Integer.parseInt(parts[1]);
+
+            //Dstore joins
+            join(dstorePort, incomingSocket);
+        }
+        //STORE
+        else if (msg.startsWith(Protocol.STORE_TOKEN)) {
+            logger.info("Received: " + Protocol.STORE_TOKEN);
+            clientOut = out;
+
+            //Split the message
+            String[] parts = msg.split(" ");
+            String filename = (parts[1]);
+            int filesize = Integer.parseInt(parts[2]);
+
+            //Store
+            store(filename,filesize);
+
+            incomingSocket.close();
+        }
+        //LOAD
+        else if (msg.startsWith(Protocol.LOAD_TOKEN)) {
+            logger.info("Received: " + Protocol.STORE_TOKEN);
+            clientOut = out;
+
+            //Split the message
+            String[] parts = msg.split(" ");
+            String filename = (parts[1]);
+
+            //Load
+            load(filename);
+        }
+        //RELOAD
+        else if (msg.startsWith(Protocol.RELOAD_TOKEN)) {
+            logger.info("Received: " + Protocol.RELOAD_TOKEN);
+
+            clientOut = out;
+
+            //Split the message
+            String[] parts = msg.split(" ");
+            String filename = (parts[1]);
+
+            //Reload
+            reload(filename);
+        }
+        //REMOVE
+        else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
+            logger.info("Received: " + Protocol.REMOVE_TOKEN);
+            clientOut = out;
+
+            //Split the message
+            String[] parts = msg.split(" ");
+            String filename = (parts[1]);
+
+            remove(filename);
+        }
+        //LIST
+        else if (msg.startsWith(Protocol.LIST_TOKEN)) {
+            list();
+        } else {
+            logger.severe("Ignored message: " + msg);
+            incomingSocket.close();
         }
     }
 
@@ -479,43 +496,60 @@ public class Controller {
     }
 
     //REBALANCE
-    private void rebalance() {
-        //----------------------------------Reset ports from last load command----------------------------------
+    private void rebalance() throws IOException {
+        //----------------------------------Before stuff----------------------------------
+        //Reset ports from last load command
         portsFromLastLoad.clear();
+        //Ensure other things are blocked
+        isRebalancing = true;
 
         //----------------------------------Plan the Actions needed to rebalance stores----------------------------------
         HashMap<Integer, List <String>> dstoreLists = new HashMap<>();
 
-        for (Map.Entry<Integer, Integer> port : dStores.entrySet()) {
+        for (Map.Entry<Integer, Integer> entry : dStores.entrySet()) {
+            int port = entry.getKey();
             PrintWriter dStoreOut = dStoreWriters.get(port);
             BufferedReader dStoreIn = dStoreReaders.get(port);
             Socket socket = dStoreSockets.get(port);
 
             try {
                 //Send Dstore LIST
-                dStoreOut.println(Protocol.LIST_TOKEN);
+                logger.info("Sending LIST to " + port);
 
-                //Set timeout
-                socket.setSoTimeout((int) timeout);
+                if (dStoreOut == null) {
+                    logger.warning("Cannot send LIST, writer is null");
+                }else {
+                    dStoreOut.println(Protocol.LIST_TOKEN);
 
-                //Receive message
-                String msg = dStoreIn.readLine();
-                logger.info("Received from Dstore " + port + ": " + msg);
+                    //Set timeout
+                    socket.setSoTimeout((int) timeout);
 
-                if(msg.startsWith(Protocol.LIST_TOKEN)) {
-                    //Split the message
-                    String[] parts = msg.split(" ");
-                    String file_list = parts[1];
+                    //Receive message
+                    String msg = dStoreIn.readLine();
+                    logger.info("Received from Dstore " + port + ": " + msg);
 
-                    //Process space seperated list into actual list
-                    List<String> processedFileList = processList(file_list);
+                    if(msg.startsWith(Protocol.LIST_TOKEN)) {
+                        //Split the message
+                        String[] parts = msg.split(" ");
+                        if(parts.length == 1) {
+                            logger.info(port + " is storing no files");
 
-                    //Save the Dstore and it's file list
-                    dstoreLists.put(port.getKey(),processedFileList);
+                            //Save the Dstore and an empty list
+                            dstoreLists.put(port, new ArrayList<>());
+                        }else {
+                            String file_list = parts[1];
+
+                            //Process space seperated list into actual list
+                            List<String> processedFileList = processList(file_list);
+
+                            //Save the Dstore and it's file list
+                            dstoreLists.put(port,processedFileList);
+                        }
+                    }
+
+                    //Reset Timeout
+                    socket.setSoTimeout(0);
                 }
-
-                //Reset Timeout
-                socket.setSoTimeout(0);
             } catch (SocketTimeoutException e) {
                 logger.warning("Timeout waiting for LIST from Dstore " + port);
             } catch (IOException e) {
@@ -542,35 +576,68 @@ public class Controller {
 
         //----------------------------------Send the statements----------------------------------
         for (Map.Entry<Integer,String> entry: fullStatements.entrySet()) {
-            //Send
-            dStoreWriters.get(entry.getKey()).println(entry.getValue());
-
-            //Wait for Complete
             int dstorePort = entry.getKey();
-            BufferedReader reader = dStoreReaders.get(dstorePort);
-            try {
-                dStoreSockets.get(entry.getKey()).setSoTimeout((int) timeout);
+            String statement = entry.getValue();
 
-                String response = reader.readLine();
-                if (response != null && response.equals(Protocol.REBALANCE_COMPLETE_TOKEN)) {
-                    logger.info("Received REBALANCE_COMPLETE from Dstore " + dstorePort);
+            PrintWriter dstoreWriter = dStoreWriters.get(dstorePort);
+            BufferedReader dstoreReader = dStoreReaders.get(dstorePort);
 
-                    //Update index
-                    List<String> adds = plannedRebalances.get(dstorePort).first;
-                    List<String> removes = plannedRebalances.get(dstorePort).second;
-                    updateIndex(dstorePort,adds,removes);
-                } else {
-                    logger.warning("Unexpected response from Dstore " + dstorePort + ": " + response);
+            Socket dstoreSocket = dStoreSockets.get(dstorePort);
+
+            if (statement == null) {
+                logger.info("No message to send to " + dstorePort);
+            }else if (dstoreWriter == null) {
+                logger.warning("No writer found for " + dstorePort);
+            }else if (dstoreReader == null) {
+                logger.warning("No read found for " + dstorePort);
+            }else {
+                //Send
+                logger.info("Sending " + statement + " to " + dstorePort);
+                dstoreWriter.println(statement);
+
+                //Wait for Complete
+                try {
+                    dstoreSocket.setSoTimeout((int) timeout);
+
+                    String response = dstoreReader.readLine();
+                    if (response != null && response.equals(Protocol.REBALANCE_COMPLETE_TOKEN)) {
+                        logger.info("Received REBALANCE_COMPLETE from Dstore " + dstorePort);
+
+                        //Update index
+                        Pair<List<String>, List<String>> changes = plannedRebalances.get(dstorePort);
+                        if (changes != null) {
+                            List<String> adds = changes.first != null ? changes.first : new ArrayList<>();
+                            List<String> removes = changes.second != null ? changes.second : new ArrayList<>();
+                            updateIndex(dstorePort, adds, removes);
+                        } else {
+                            logger.info("No changes to update for Dstore " + dstorePort);
+                        }
+                    } else {
+                        logger.warning("Unexpected response from Dstore " + dstorePort + ": " + response);
+                    }
+
+                    // Reset timeout
+                    dStoreSockets.get(dstorePort).setSoTimeout(0);
+
+                } catch (SocketTimeoutException e) {
+                    logger.warning("Timeout waiting for REBALANCE_COMPLETE from Dstore " + dstorePort);
+                } catch (IOException e) {
+                    logger.warning("Error reading from Dstore " + dstorePort + ": " + e.getMessage());
                 }
-
-                // Reset timeout
-                dStoreSockets.get(dstorePort).setSoTimeout(0);
-
-            } catch (SocketTimeoutException e) {
-                logger.warning("Timeout waiting for REBALANCE_COMPLETE from Dstore " + dstorePort);
-            } catch (IOException e) {
-                logger.warning("Error reading from Dstore " + dstorePort + ": " + e.getMessage());
             }
+        }
+
+        //----------------------------------After Stuff----------------------------------
+        //Reset planned rebalances
+        plannedRebalances.clear();
+
+        //Unblock other requests
+        isRebalancing = false;
+
+        //Process queued requests
+        while (!requestQueue.isEmpty()) {
+            Socket socket = requestQueue.poll();
+            handleRequest(socket);
         }
     }
 
@@ -633,13 +700,15 @@ public class Controller {
             Integer destination = port.getKey();
             List<String> wantedFiles = port.getValue().first;
 
-            for (String wantedFile : wantedFiles) {
-                // Get the first store that has the wanted file
-                int sender = index.getItem(wantedFile).getDStores().get(0);
+            if (wantedFiles != null) {
+                for (String wantedFile : wantedFiles) {
+                    // Get the first store that has the wanted file
+                    int sender = index.getItem(wantedFile).getDStores().get(0);
 
-                // Get the list for this sender, or create a new one
-                senders.computeIfAbsent(sender, k -> new ArrayList<>())
-                        .add(new Pair<>(wantedFile, destination));
+                    // Get the list for this sender, or create a new one
+                    senders.computeIfAbsent(sender, k -> new ArrayList<>())
+                            .add(new Pair<>(wantedFile, destination));
+                }
             }
         }
 
@@ -675,18 +744,20 @@ public class Controller {
             statement.append(numberOfFilesToSend);
 
             List<Pair<String, List<Integer>>> sendList = groupedSender.getValue();
-            for (Pair<String, List<Integer>> pair : sendList) {
-                String filename = pair.first;
-                List<Integer> destinations = pair.second;
-                int destinationsNum = destinations.size();
+            if (sendList != null) {
+                for (Pair<String, List<Integer>> pair : sendList) {
+                    String filename = pair.first;
+                    List<Integer> destinations = pair.second;
+                    int destinationsNum = destinations.size();
 
-                StringBuilder fileToSend = new StringBuilder();
-                fileToSend.append(filename + " " + destinationsNum);
+                    StringBuilder fileToSend = new StringBuilder();
+                    fileToSend.append(filename + " " + destinationsNum);
 
-                for (Integer destination : destinations) {
-                    fileToSend.append(" " + destination);
+                    for (Integer destination : destinations) {
+                        fileToSend.append(" " + destination);
+                    }
+                    statement.append(" " + fileToSend);
                 }
-                statement.append(" " + fileToSend);
             }
 
             sendStatements.put(groupedSender.getKey(), String.valueOf(statement));
@@ -697,13 +768,16 @@ public class Controller {
         for (Map.Entry<Integer, Pair<List<String>, List<String>>> port : plannedRebalances.entrySet()) {
             int filesToRemoveCount = 0;
             StringBuilder removeStatement = new StringBuilder();
-            //Count the number of files and build list of files
-            for (String filename : port.getValue().first) {
-                removeStatement.append(" " + filename);
-                filesToRemoveCount++;
+
+            List<String> toRemove = port.getValue().second;
+            if (toRemove != null) {
+                for (String filename : toRemove) {
+                    removeStatement.append(" ").append(filename);
+                    filesToRemoveCount++;
+                }
             }
-            //Put into map to store for each port
-            removeStatements.put(port.getKey(), new String(String.valueOf(filesToRemoveCount) + removeStatement));
+
+            removeStatements.put(port.getKey(), filesToRemoveCount + removeStatement.toString());
         }
 
         //Make a full statement for each Dstore
@@ -749,18 +823,10 @@ public class Controller {
 
             //Remove the most widespread file from the fullest store
             //But first check that file is stored by enough Dstores
-            if (tempIndex.getItem(commonestFile).getDStores().size() > R) {
+            if (commonestFile != null && tempIndex.getItem(commonestFile).getDStores().size() > R) {
                 tempDstores.get(fullestStore).remove(commonestFile);
-                if (filesToRemove.get(fullestStore) == null) {
-                    List<String> newList = new ArrayList<>();
-                    newList.add(commonestFile);
-                    filesToRemove.put(fullestStore, newList);
-                    tempFileCounts.put(fullestStore, tempFileCounts.get(fullestStore) - 1);
-                }else {
-                    if (!filesToRemove.get(fullestStore).contains(commonestFile)) {
-                        filesToRemove.get(fullestStore).add(commonestFile);
-                    }
-                }
+                filesToRemove.computeIfAbsent(fullestStore, k -> new ArrayList<>()).add(commonestFile);
+                tempFileCounts.put(fullestStore, tempFileCounts.get(fullestStore) - 1);
             }
 
             //Find the Dstore with the least files
@@ -770,18 +836,10 @@ public class Controller {
 
             //Add the rarest file to the emptyest store
             //But first check that file won't be over stored
-            if(tempIndex.getItem(rarestFile).getDStores().size() < R) {
+            if(rarestFile != null && tempIndex.getItem(rarestFile).getDStores().size() < R) {
                 tempDstores.get(emptyestStore).add(rarestFile);
-                if (filesToSend.get(emptyestStore) == null) {
-                    List<String> newList = new ArrayList<>();
-                    newList.add(rarestFile);
-                    filesToSend.put(emptyestStore, newList);
-                    tempFileCounts.put(emptyestStore, tempFileCounts.get(emptyestStore) + 1);
-                }else {
-                    if (!filesToSend.get(emptyestStore).contains(rarestFile)) {
-                        filesToSend.get(emptyestStore).add(rarestFile);
-                    }
-                }
+                filesToSend.computeIfAbsent(emptyestStore, k -> new ArrayList<>()).add(rarestFile);
+                tempFileCounts.put(emptyestStore, tempFileCounts.get(emptyestStore) + 1);
             }
 
             //Check if we can stop rebalancing
@@ -801,16 +859,16 @@ public class Controller {
         }
 
         return result;
-
-
     }
 
     //Finds the Dstore that is holding the most files
     private int findFullestStore(HashMap<Integer,List<String>> _dstores) {
+        int fullestStoreSize = Integer.MIN_VALUE;
         int fullestStore = 0;
         for (Map.Entry<Integer, List<String>> dstore : _dstores.entrySet()) {
-            if (fullestStore < dstore.getValue().size()) {
+            if (fullestStoreSize < dstore.getValue().size()) {
                 fullestStore = dstore.getKey();
+                fullestStoreSize = dstore.getValue().size();
             }
         }
         return fullestStore;
@@ -831,9 +889,12 @@ public class Controller {
 
     //Finds the Dstore that is holding the least files
     private int findEmptyestStore(HashMap<Integer,List<String>> _dstores) {
+        int emptyestStoreSize = Integer.MAX_VALUE;
         int emptyestStore = Integer.MAX_VALUE;
+
         for (Map.Entry<Integer, List<String>> dstore : _dstores.entrySet()) {
-            if (emptyestStore > dstore.getValue().size()) {
+            if (emptyestStoreSize > dstore.getValue().size()) {
+                emptyestStoreSize = dstore.getValue().size();
                 emptyestStore = dstore.getKey();
             }
         }
@@ -901,11 +962,15 @@ public class Controller {
 
     //Update the index with adds and removes
     private void updateIndex(int _port, List<String> _adds, List<String> _removes) {
-       for (String add : _adds) {
-           index.getItem(add).removeDStore(_port);
-       }
-        for (String remove : _removes) {
-            index.getItem(remove).removeDStore(_port);
+        if (_adds != null) {
+            for (String add : _adds) {
+                index.getItem(add).removeDStore(_port);
+            }
+        }
+        if (_removes != null) {
+            for (String remove : _removes) {
+                index.getItem(remove).removeDStore(_port);
+            }
         }
     }
 
