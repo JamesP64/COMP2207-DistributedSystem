@@ -1,0 +1,239 @@
+Connection established to port 12345
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12345: STORE A 0
+Store operation started for file A
+Message received from port 12345: STORE_TO 12346 12347
+Controller replied to store A in these Dstores: 12346 12347 
+Connection established to port 12346
+Message sent to port 12346: STORE A 0
+Storing file A to Dstore 12346
+Message received from port 12346: ACK
+ACK received from Dstore 12346 to store file A
+Store of file A to Dstore 12346 successfully completed
+Connection established to port 12347
+Message sent to port 12347: STORE A 0
+Storing file A to Dstore 12347
+Message received from port 12347: ACK
+ACK received from Dstore 12347 to store file A
+Store of file A to Dstore 12347 successfully completed
+Message received from port 12345: STORE_COMPLETE
+Store operation for file A completed
+Message sent to port 12345: STORE A 0
+Store operation started for file A
+Message received from port 12345: STORE_TO 12346 12347
+Controller replied to store A in these Dstores: 12346 12347 
+Connection established to port 12346
+Message sent to port 12346: STORE A 0
+Storing file A to Dstore 12346
+Message received from port 12346: ACK
+ACK received from Dstore 12346 to store file A
+Store of file A to Dstore 12346 successfully completed
+Connection established to port 12347
+Message sent to port 12347: STORE A 0
+Storing file A to Dstore 12347
+Message received from port 12347: ACK
+ACK received from Dstore 12347 to store file A
+Store of file A to Dstore 12347 successfully completed
+Message received from port 12345: STORE_COMPLETE
+Store operation for file A completed
+Message sent to port 12345: STORE B.txt 42
+Store operation started for file B.txt
+Message received from port 12345: STORE_TO 12346 12347
+Controller replied to store B.txt in these Dstores: 12346 12347 
+Connection established to port 12346
+Message sent to port 12346: STORE B.txt 42
+Storing file B.txt to Dstore 12346
+Message received from port 12346: ACK
+ACK received from Dstore 12346 to store file B.txt
+Store of file B.txt to Dstore 12346 successfully completed
+Connection established to port 12347
+Message sent to port 12347: STORE B.txt 42
+Storing file B.txt to Dstore 12347
+Message received from port 12347: ACK
+ACK received from Dstore 12347 to store file B.txt
+Store of file B.txt to Dstore 12347 successfully completed
+Message received from port 12345: STORE_COMPLETE
+Store operation for file B.txt completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Connection established to port 12345
+Message sent to port 12345: STORE A 0
+Message sent to port 12345: STORE A 0
+Store operation started for file A
+Message sent to port 12345: STORE B.txt 42
+Store operation started for file A
+Message sent to port 12345: STORE A 0
+Message sent to port 12345: STORE A 0
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+Message sent to port 12345: STORE A 0
+Message sent to port 12345: STORE A 0
+Store operation started for file B.txt
+Message sent to port 12345: STORE B.txt 42
+Store operation started for file A
+Message received from port 12345: STORE_TO 12346 12347
+Message sent to port 12345: STORE C.txt 42
+Store operation started for file A
+Store operation started for file A
+Message sent to port 12345: STORE C.txt 42
+Store operation started for file A
+File to store A already exists in the data store
+Store operation started for file B.txt
+Controller replied to store A in these Dstores: 12346 12347 
+Store operation started for file C.txt
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+File to store A already exists in the data store
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+Store operation started for file C.txt
+Message received from port 12345: STORE_TO 12346 12347
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+File to store A already exists in the data store
+Controller replied to store B.txt in these Dstores: 12346 12347 
+Connection established to port 12346
+Message received from port 12345: STORE_TO 12346 12347
+File to store A already exists in the data store
+Message sent to port 12346: STORE A 0
+File to store A already exists in the data store
+File to store B.txt already exists in the data store
+Controller replied to store C.txt in these Dstores: 12346 12347 
+Message received from port 12345: ERROR_FILE_ALREADY_EXISTS
+Connection established to port 12346
+Storing file A to Dstore 12346
+File to store C.txt already exists in the data store
+Message sent to port 12346: STORE B.txt 42
+Message received from port 12346: ACK
+Connection established to port 12346
+Message sent to port 12345: LIST
+Storing file B.txt to Dstore 12346
+ACK received from Dstore 12346 to store file A
+Message sent to port 12345: LIST
+Message sent to port 12346: STORE C.txt 42
+List operation started
+Message received from port 12346: ACK
+Store of file A to Dstore 12346 successfully completed
+List operation started
+Message received from port 12345: LIST
+Storing file C.txt to Dstore 12346
+Message sent to port 12345: LIST
+Message received from port 12345: LIST
+ACK received from Dstore 12346 to store file B.txt
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+List operation successfully completed
+Store of file B.txt to Dstore 12346 successfully completed
+Connection established to port 12347
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12347: STORE A 0
+Connection established to port 12347
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12346: ACK
+Message received from port 12345: LIST
+Message sent to port 12345: LIST
+Message received from port 12345: LIST
+Message sent to port 12345: LIST
+List operation started
+Message sent to port 12345: LIST
+Storing file A to Dstore 12347
+Message received from port 12345: LIST
+List operation started
+ACK received from Dstore 12346 to store file C.txt
+Message sent to port 12347: STORE B.txt 42
+List operation successfully completed
+List operation started
+Message sent to port 12345: LIST
+List operation successfully completed
+List operation started
+Message sent to port 12345: LIST
+Message received from port 12347: ACK
+List operation successfully completed
+Message received from port 12345: LIST
+List operation successfully completed
+Storing file B.txt to Dstore 12347
+Store of file C.txt to Dstore 12346 successfully completed
+Message received from port 12345: LIST
+List operation started
+List operation successfully completed
+Message received from port 12345: LIST
+List operation started
+ACK received from Dstore 12347 to store file A
+Message received from port 12347: ACK
+Message received from port 12345: LIST
+List operation successfully completed
+List operation successfully completed
+Message sent to port 12345: LIST
+Connection established to port 12347
+Message received from port 12345: LIST
+Store of file A to Dstore 12347 successfully completed
+List operation successfully completed
+Message sent to port 12345: LIST
+ACK received from Dstore 12347 to store file B.txt
+List operation started
+Message sent to port 12345: LIST
+List operation started
+Message sent to port 12347: STORE C.txt 42
+List operation started
+Message received from port 12345: STORE_COMPLETE
+Store of file B.txt to Dstore 12347 successfully completed
+Message received from port 12345: LIST
+Message received from port 12345: LIST
+Storing file C.txt to Dstore 12347
+Store operation for file A completed
+Message received from port 12345: LIST
+List operation successfully completed
+List operation successfully completed
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+Message received from port 12347: ACK
+List operation successfully completed
+ACK received from Dstore 12347 to store file C.txt
+Store of file C.txt to Dstore 12347 successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: STORE_COMPLETE
+Store operation for file C.txt completed
+Message received from port 12345: LIST
+Message sent to port 12345: LIST
+List operation successfully completed
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: STORE_COMPLETE
+Store operation for file B.txt completed
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed
+Message sent to port 12345: LIST
+List operation started
+Message received from port 12345: LIST
+List operation successfully completed

@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.logging.Logger;
 
 public class HeartbeatScheduler {
 
@@ -24,19 +23,20 @@ public class HeartbeatScheduler {
     private HashMap<Integer, PrintWriter> dStoreWriters;
     private HashMap<Integer, BufferedReader> dStoreReaders;
 
+    Controller controller;
+
     //------------------Index
     Index index;
 
-    //------------------Logger
-    static Logger logger = Logger.getLogger(HeartbeatScheduler.class.getName());
-
-    public HeartbeatScheduler(HashMap<Integer,Integer> dStores,
+    public HeartbeatScheduler(Controller controller, HashMap<Integer,Integer> dStores,
                               HashMap<Integer, Socket> dStoreSockets,
                               HashMap<Integer, PrintWriter> dStoreWriters,
                               HashMap<Integer, BufferedReader> dStoreReaders,
                               long timeout,
                               Index index) {
 
+        this.controller = controller;
+        this.dStores = dStores;
         this.dStoreSockets = dStoreSockets;
         this.dStoreWriters = dStoreWriters;
         this.dStoreReaders = dStoreReaders;
@@ -59,11 +59,11 @@ public class HeartbeatScheduler {
                     //Send ping to every DStore
                     try {
                         if (socket.isClosed()) {
-                            logger.warning("Socket is closed for Dstore " + port);
+                            System.err.println("Socket is closed for Dstore " + port);
                             continue;
                         }
 
-                        logger.info("Sending ping to Dstore");
+                        System.out.println("Sending ping to Dstore");
                         out.println("ping");
 
                         socket.setSoTimeout((int) timeout);
@@ -71,31 +71,34 @@ public class HeartbeatScheduler {
 
                         //Pong from Dstore
                         if ("pong".equals(heartbeatMsg)) {
-                            logger.info("Received pong from " + port);
+                            System.out.println("Received pong from " + port);
                         } else {
-                            logger.warning("Did not receive valid pong from Dstore (was: " + heartbeatMsg + ")");
+                            System.err.println("Did not receive valid pong from Dstore (was: " + heartbeatMsg + ")");
                             throw new IOException("Invalid pong from Dstore");
                         }
                     } catch (SocketTimeoutException e) {
-                        logger.warning("Heartbeat timeout");
+                        System.err.println("Heartbeat timeout");
 
                         dStores.remove(port);
                         dStoreSockets.remove(port);
                         dStoreWriters.remove(port);
                         dStoreReaders.remove(port);
                         index.unregister(port);
-                        logger.info("Removed unresponsive Dstore: " + port);
+                        controller.safeRebalance();
+                        System.out.println("Removed unresponsive Dstore: " + port);
                     } catch (IOException e) {
-                        logger.warning("IO error during heartbeat: " + e.getMessage());
+                        System.err.println("IO error during heartbeat: " + e.getMessage());
 
                         dStores.remove(port);
                         dStoreSockets.remove(port);
                         dStoreWriters.remove(port);
                         dStoreReaders.remove(port);
                         index.unregister(port);
-                        logger.info("Removed unresponsive Dstore: " + port);
+                        controller.safeRebalance();
+                        System.out.println("Removed unresponsive Dstore: " + port);
                     }
                 }
+                controller.updateStores(dStores,dStoreSockets,dStoreWriters,dStoreReaders);
             }
         }, 100000, 100000, TimeUnit.MILLISECONDS);
     }

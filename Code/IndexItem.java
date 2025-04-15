@@ -1,6 +1,5 @@
 import java.util.ArrayList;
 import java.util.List;
-import java.util.logging.Logger;
 
 public class IndexItem {
 
@@ -10,8 +9,6 @@ public class IndexItem {
     private FileState fileState;
 
     private List<Integer> dStorePorts;
-
-    private static final Logger logger = Logger.getLogger(IndexItem.class.getName());
 
     public IndexItem(int _filesize) {
         this.fileSize = _filesize;
@@ -27,12 +24,12 @@ public class IndexItem {
     }
 
     public void addDStore(int _dStorePort) {
-        logger.info("Adding Dstore " + _dStorePort + " to index item");
+        System.out.println("Adding Dstore " + _dStorePort + " to index item");
         dStorePorts.add(_dStorePort);
     }
 
     public void removeDStore(int _dStorePort) {
-        logger.info("Removing Dstore " + _dStorePort + " from index item");
+        System.out.println("Removing Dstore " + _dStorePort + " from index item");
         dStorePorts.remove(_dStorePort);
     }
 
@@ -56,7 +53,7 @@ public class IndexItem {
     //Setters
 
     public void setFileSize(int fileSize) {
-        logger.info("Setting file size to " + fileSize);
+        System.out.println("Setting file size to " + fileSize);
         this.fileSize = fileSize;
     }
 }

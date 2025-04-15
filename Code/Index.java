@@ -2,14 +2,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.logging.Logger;
 
 public class Index {
 
     private HashMap<String, IndexItem> index;
-
-    //Logger
-    private static final Logger logger = Logger.getLogger(Index.class.getName());
 
     public Index() {
         index = new HashMap<>();
@@ -18,7 +14,7 @@ public class Index {
     //Returns true if successful, false if unsuccessful
     public Boolean addItem(String _filename, int _filesize) {
         if (index.containsValue(_filename)) {
-            logger.severe("Index already contains " + _filename);
+            System.err.println("Index already contains " + _filename);
             return false;
         }else {
             IndexItem item = new IndexItem(_filesize);
@@ -36,12 +32,12 @@ public class Index {
     }
 
     public void removeItem(String _filename){
-        logger.info("Removing " + _filename + " from index");
+        System.out.println("Removing " + _filename + " from index");
 
         if (index.get(_filename).getFileState().getCurrentState().equals(FileState.State.remove_complete)) {
             index.remove(_filename);
         } else {
-            logger.severe("Can't remove file, not in correct state");
+            System.err.println("Can't remove file, not in correct state");
         }
 
     }

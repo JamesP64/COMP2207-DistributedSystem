@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.logging.Logger;
 
 public class Dstore {
 
@@ -19,9 +18,6 @@ public class Dstore {
     private PrintWriter controllerOut;
     private BufferedReader controllerIn;
     private int myPort;
-
-    //Logger
-    private static final Logger logger = Logger.getLogger(Dstore.class.getName());
 
     //Schedule for heartbeat
     private ScheduledExecutorService scheduler;
@@ -66,7 +62,7 @@ public class Dstore {
         controllerIn = new BufferedReader(new InputStreamReader(controllerSocket.getInputStream()));
 
         //JOIN Controller
-        logger.info("Sending " + Protocol.JOIN_TOKEN + " to Controller");
+        System.out.println("Sending " + Protocol.JOIN_TOKEN + " to Controller");
         controllerOut.println(Protocol.JOIN_TOKEN + " " + myPort);
 
         // Start a thread to listen to controller messages (e.g., heartbeat)
@@ -74,27 +70,27 @@ public class Dstore {
             try {
                 String msg;
                 while ((msg = controllerIn.readLine()) != null) {
-                    logger.info("Received from Controller: " + msg);
+                    System.out.println("Received from Controller: " + msg);
 
                     if (msg.equals("ping")) {
                         controllerOut.println("pong");
-                        logger.info("Sent pong to Controller");
+                        System.out.println("Sent pong to Controller");
                     } else if (msg.startsWith(Protocol.LIST_TOKEN)) {
-                        logger.info("Received " + Protocol.LIST_TOKEN + " from Controller");
+                        System.out.println("Received " + Protocol.LIST_TOKEN + " from Controller");
                         list(controllerOut);
                     } else if (msg.startsWith(Protocol.REBALANCE_TOKEN)) {
-                        logger.info("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
+                        System.out.println("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
                         rebalance(msg);
                     } else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
-                        logger.info("Received " + Protocol.REMOVE_TOKEN + " from Controller");
+                        System.out.println("Received " + Protocol.REMOVE_TOKEN + " from Controller");
                         String[] parts = msg.split(" ");
                         remove(parts[1]);
                     } else {
-                        logger.warning("Unknown message from Controller: " + msg);
+                        System.err.println("Unknown message from Controller: " + msg);
                     }
                 }
             } catch (IOException e) {
-                logger.warning("Lost connection to Controller: " + e.getMessage());
+                System.err.println("Lost connection to Controller: " + e.getMessage());
             }
         }).start();
 
@@ -111,7 +107,7 @@ public class Dstore {
 
             //STORE
             if (msg.startsWith(Protocol.STORE_TOKEN)) {
-                logger.info("Received " + Protocol.STORE_TOKEN + " from Client");
+                System.out.println("Received " + Protocol.STORE_TOKEN + " from Client");
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
                 int filesize = Integer.parseInt(parts[2]);
@@ -120,7 +116,7 @@ public class Dstore {
             }
             //LOAD
             else if (msg.startsWith(Protocol.LOAD_DATA_TOKEN)) {
-                logger.info("Received " + Protocol.LOAD_DATA_TOKEN + " from Client");
+                System.out.println("Received " + Protocol.LOAD_DATA_TOKEN + " from Client");
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
 
@@ -128,7 +124,7 @@ public class Dstore {
             }
             //REMOVE
             else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
-                logger.info("Received " + Protocol.REMOVE_TOKEN + " from Controller");
+                System.out.println("Received " + Protocol.REMOVE_TOKEN + " from Controller");
 
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
@@ -137,19 +133,19 @@ public class Dstore {
             }
             //LIST
             else if (msg.startsWith(Protocol.LIST_TOKEN)) {
-                logger.info("Received " + Protocol.LIST_TOKEN + " from Controller");
+                System.out.println("Received " + Protocol.LIST_TOKEN + " from Controller");
 
                 list(clientOut);
             }
             //REBALANCE
             else if (msg.startsWith(Protocol.REBALANCE_TOKEN)) {
-                logger.info("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
+                System.out.println("Received " + Protocol.REBALANCE_TOKEN + " from Controller");
 
                 rebalance(msg);
             }
             // REBALANCE_STORE
             else if (msg.startsWith(Protocol.REBALANCE_STORE_TOKEN)) {
-                logger.info("Received " + Protocol.REBALANCE_STORE_TOKEN + " from another Dstore");
+                System.out.println("Received " + Protocol.REBALANCE_STORE_TOKEN + " from another Dstore");
 
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
@@ -160,7 +156,7 @@ public class Dstore {
                 receiveFile(filename, filesize, clientSocket);
             }
             else {
-                logger.severe("Ignored message: " + msg);
+                System.err.println("Ignored message: " + msg);
             }
 
             clientIn.close();
@@ -177,7 +173,7 @@ public class Dstore {
     //STORE
     private void store (String _filename, long _filesize, PrintWriter clientOut, Socket clientSocket) throws IOException {
         //Send ACK to client
-        logger.info("Sending " + Protocol.ACK_TOKEN + " to Client");
+        System.out.println("Sending " + Protocol.ACK_TOKEN + " to Client");
         clientOut.println(Protocol.ACK_TOKEN);
 
         //Read file
@@ -185,13 +181,13 @@ public class Dstore {
         byte[] fileData = inputStream.readNBytes((int) _filesize);
 
         //Store file in folder
-        logger.info("Storing " + _filename);
+        System.out.println("Storing " + _filename);
         FileOutputStream fos = new FileOutputStream(new File(fileFolder, _filename));
         fos.write(fileData);
         fos.close();
 
         //ACK to controller
-        logger.info("Sending " + Protocol.STORE_ACK_TOKEN + " to Controller");
+        System.out.println("Sending " + Protocol.STORE_ACK_TOKEN + " to Controller");
         controllerOut.println(Protocol.STORE_ACK_TOKEN + " " + _filename);
     }
 
@@ -199,7 +195,7 @@ public class Dstore {
     private void load(String _filename, PrintWriter clientOut, Socket clientSocket) throws IOException {
         File file = new File(fileFolder, _filename);
         if (file.exists()) {
-            logger.info("Writing file to client");
+            System.out.println("Writing file to client");
             byte[] fileBytes = Files.readAllBytes(file.toPath());
             OutputStream dataOut = clientSocket.getOutputStream();
             dataOut.write(fileBytes);
@@ -213,19 +209,19 @@ public class Dstore {
 
     //REMOVE
     private void remove(String _filename) {
-        logger.info("Deleting " + _filename);
+        System.out.println("Deleting " + _filename);
         File removeFile = new File(_filename);
 
         if (!removeFile.exists()) {
-            logger.warning("Dstore cannot find file to remove");
+            System.err.println("Dstore cannot find file to remove");
 
             controllerOut.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN + " " + _filename);
         } else if (removeFile.delete()) {
-            logger.info("Deleted " + _filename);
+            System.out.println("Deleted " + _filename);
 
             controllerOut.println(Protocol.REMOVE_ACK_TOKEN + " " + _filename);
         }else {
-            logger.warning("Couldn't delete " + _filename);
+            System.err.println("Couldn't delete " + _filename);
         }
     }
 
@@ -241,7 +237,7 @@ public class Dstore {
             }
         }
 
-        logger.info("Sending " + Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
+        System.out.println("Sending " + Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
         out.println(Protocol.LIST_TOKEN + " " + fileNames.toString().trim());
     }
 
@@ -276,7 +272,7 @@ public class Dstore {
                 try {
                     sendFileToDStore(file, port);
                 } catch (IOException e) {
-                    logger.warning("Failed to send file " + file.getName() + " to Dstore " + port + ": " + e.getMessage());
+                    System.err.println("Failed to send file " + file.getName() + " to Dstore " + port + ": " + e.getMessage());
                 }
             }
         }
@@ -288,9 +284,9 @@ public class Dstore {
             String filename = tokens[index++];
             File file = new File(fileFolder, filename);
             if (file.delete()) {
-                logger.info("Deleted file: " + filename);
+                System.out.println("Deleted file: " + filename);
             } else {
-                logger.warning("Failed to delete file: " + filename);
+                System.err.println("Failed to delete file: " + filename);
             }
         }
 
@@ -314,7 +310,7 @@ public class Dstore {
         }
 
         fileOut.close();
-        logger.info("File " + _filename + " received and saved.");
+        System.out.println("File " + _filename + " received and saved.");
     }
 
 

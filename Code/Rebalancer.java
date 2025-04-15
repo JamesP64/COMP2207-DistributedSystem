@@ -10,12 +10,8 @@ import java.util.Map;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.Formatter;
 import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 
 public class Rebalancer {
-    //------------------Logger
-    static Logger logger = Logger.getLogger(Rebalancer.class.getName());
-
     //------------------Keep track of what rebalances need to be done
     Map<Integer, Pair<List<String>, List<String>>> plannedRebalances;
 
@@ -34,18 +30,6 @@ public class Rebalancer {
                       long timeout,
                       Index index,
                       int R) {
-
-        //-------------------------Setup logger---------------------------
-        logger.setUseParentHandlers(false);
-
-        ConsoleHandler handler = new ConsoleHandler();
-        handler.setFormatter(new Formatter() {
-            @Override
-            public String format(LogRecord record) {
-                return record.getLevel() + ": " + record.getMessage() + "\n";
-            }
-        });
-        logger.addHandler(handler);
 
         //-------------------------Fill in fields passed---------------------------
         this.dStores = dStores;
@@ -69,10 +53,10 @@ public class Rebalancer {
 
             try {
                 //Send Dstore LIST
-                logger.info("Sending LIST to " + port);
+                System.out.println("Sending LIST to " + port);
 
                 if (dStoreOut == null) {
-                    logger.warning("Cannot send LIST, writer is null");
+                    System.err.println("Cannot send LIST, writer is null");
                 }else {
                     dStoreOut.println(Protocol.LIST_TOKEN);
 
@@ -81,13 +65,13 @@ public class Rebalancer {
 
                     //Receive message
                     String msg = dStoreIn.readLine();
-                    logger.info("Received from Dstore " + port + ": " + msg);
+                    System.out.println("Received from Dstore " + port + ": " + msg);
 
                     if(msg.startsWith(Protocol.LIST_TOKEN)) {
                         //Split the message
                         String[] parts = msg.split(" ");
                         if(parts.length == 1) {
-                            logger.info(port + " is storing no files");
+                            System.out.println(port + " is storing no files");
 
                             //Save the Dstore and an empty list
                             dstoreLists.put(port, new ArrayList<>());
@@ -106,9 +90,9 @@ public class Rebalancer {
                     socket.setSoTimeout(0);
                 }
             } catch (SocketTimeoutException e) {
-                logger.warning("Timeout waiting for LIST from Dstore " + port);
+                System.err.println("Timeout waiting for LIST from Dstore " + port);
             } catch (IOException e) {
-                logger.warning("Error reading LIST from Dstore " + port + ": " + e.getMessage());
+                System.err.println("Error reading LIST from Dstore " + port + ": " + e.getMessage());
             }
         }
 
@@ -140,14 +124,14 @@ public class Rebalancer {
             Socket dstoreSocket = dStoreSockets.get(dstorePort);
 
             if (statement == null) {
-                logger.info("No message to send to " + dstorePort);
+                System.out.println("No message to send to " + dstorePort);
             }else if (dstoreWriter == null) {
-                logger.warning("No writer found for " + dstorePort);
+                System.err.println("No writer found for " + dstorePort);
             }else if (dstoreReader == null) {
-                logger.warning("No read found for " + dstorePort);
+                System.err.println("No read found for " + dstorePort);
             }else {
                 //Send
-                logger.info("Sending " + statement + " to " + dstorePort);
+                System.out.println("Sending " + statement + " to " + dstorePort);
                 dstoreWriter.println(statement);
 
                 //Wait for Complete
@@ -156,7 +140,7 @@ public class Rebalancer {
 
                     String response = dstoreReader.readLine();
                     if (response != null && response.equals(Protocol.REBALANCE_COMPLETE_TOKEN)) {
-                        logger.info("Received REBALANCE_COMPLETE from Dstore " + dstorePort);
+                        System.out.println("Received REBALANCE_COMPLETE from Dstore " + dstorePort);
 
                         //Update index
                         Pair<List<String>, List<String>> changes = plannedRebalances.get(dstorePort);
@@ -165,19 +149,19 @@ public class Rebalancer {
                             List<String> removes = changes.second != null ? changes.second : new ArrayList<>();
                             updateIndex(dstorePort, adds, removes);
                         } else {
-                            logger.info("No changes to update for Dstore " + dstorePort);
+                            System.out.println("No changes to update for Dstore " + dstorePort);
                         }
                     } else {
-                        logger.warning("Unexpected response from Dstore " + dstorePort + ": " + response);
+                        System.err.println("Unexpected response from Dstore " + dstorePort + ": " + response);
                     }
 
                     // Reset timeout
                     dStoreSockets.get(dstorePort).setSoTimeout(0);
 
                 } catch (SocketTimeoutException e) {
-                    logger.warning("Timeout waiting for REBALANCE_COMPLETE from Dstore " + dstorePort);
+                    System.err.println("Timeout waiting for REBALANCE_COMPLETE from Dstore " + dstorePort);
                 } catch (IOException e) {
-                    logger.warning("Error reading from Dstore " + dstorePort + ": " + e.getMessage());
+                    System.err.println("Error reading from Dstore " + dstorePort + ": " + e.getMessage());
                 }
             }
         }

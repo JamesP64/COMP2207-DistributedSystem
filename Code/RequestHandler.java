@@ -3,13 +3,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
-import java.util.logging.Logger;
 
-public class RequestHandler {
-
-    //------------------Logger
-    static Logger logger = Logger.getLogger(Rebalancer.class.getName());
-
+public class RequestHandler implements Runnable {
     Controller controller;
 
     Socket incomingSocket;
@@ -20,6 +15,14 @@ public class RequestHandler {
         this.incomingSocket = incomingSocket;
     }
 
+    public void run() {
+        try {
+            handleRequestLoop();
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
     public void handleRequestLoop() throws IOException {
         outgoingPort = incomingSocket.getPort();
         BufferedReader in = new BufferedReader(new InputStreamReader(incomingSocket.getInputStream()));
@@ -28,7 +31,7 @@ public class RequestHandler {
 
         //Read message and call corresponding method
         while ((msg = in.readLine()) != null) {
-            logger.info("Received: " + msg);
+            System.out.println("" + "Received: " + msg);
 
             //JOIN
             if (msg.startsWith(Protocol.JOIN_TOKEN)) {
@@ -63,10 +66,10 @@ public class RequestHandler {
             }
             //Catch all for other messages
             else {
-                logger.warning("Unknown message: " + msg);
+                System.err.println("Unknown message: " + msg);
             }
         }
-        logger.info("Connection closed with client on port " + outgoingPort);
+        System.out.println("Connection closed with client on port " + outgoingPort);
         incomingSocket.close();
     }
 }
