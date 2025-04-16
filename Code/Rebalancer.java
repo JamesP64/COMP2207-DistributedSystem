@@ -323,6 +323,37 @@ public class Rebalancer {
                 tempFileCounts.put(emptyestStore, tempFileCounts.get(emptyestStore) + 1);
             }
 
+            if (commonestFile == null && rarestFile == null) {
+                break;
+            }
+
+            //Check if there are any under replicated files
+            for (String rFile : tempIndex.listAsObject()) {
+                int rFileNum = tempIndex.getItem(rFile).getDStores().size();
+
+                if (rFileNum < R) {
+                    for (int i = 0; i < (R - rFileNum); i++) {
+                        //Find a store that doesnt contain the file
+
+                        //List of dStores ordered by emptyness
+                        int[] dstoreList = findEmptyestStoreList(tempDstores);
+
+                        while (true) {
+                            //Find a dStore to add the file to
+                            for (int dStore : dstoreList) {
+                                if (tempIndex.getItem(rFile).getDStores().contains(dStore)) {
+                                    tempIndex.getItem(rFile).getDStores().add(dStore);
+                                    filesToSend.computeIfAbsent(dStore, k -> new ArrayList<>()).add(rFile);
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+
             //Check if we can stop rebalancing
             if (
                     findMinVal(tempFileCounts) >= calculateLowerBound() &&
@@ -330,6 +361,7 @@ public class Rebalancer {
             ) {
                 break;
             }
+
         }
 
         Map<Integer, Pair<List<String>, List<String>>> result = new HashMap<>();
@@ -380,6 +412,18 @@ public class Rebalancer {
             }
         }
         return emptyestStore;
+    }
+
+    private int[] findEmptyestStoreList (HashMap<Integer,List<String>> _dstores) {
+        HashMap<Integer,List<String>> tempList = _dstores;
+        int[] emptyestStoreList = new int[tempList.size()];
+
+        for (int i = 0; i < tempList.size(); i++) {
+            emptyestStoreList[i] = findEmptyestStore(tempList);
+            tempList.remove(findEmptyestStore(tempList));
+        }
+
+        return emptyestStoreList;
     }
 
     //Finds the file that is held by the least Dstores
@@ -445,7 +489,7 @@ public class Rebalancer {
     private void updateIndex(int _port, List<String> _adds, List<String> _removes) {
         if (_adds != null) {
             for (String add : _adds) {
-                index.getItem(add).removeDStore(_port);
+                index.getItem(add).addDStore(_port);
             }
         }
         if (_removes != null) {

@@ -25,9 +25,9 @@ public class Index {
 
     public Boolean hasItem(String _filename) {
         if (index.containsKey(_filename)) {
-            return false;
-        }else {
             return true;
+        }else {
+            return false;
         }
     }
 

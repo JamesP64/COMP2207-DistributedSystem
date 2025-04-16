@@ -56,6 +56,15 @@ public class Dstore {
         File folder = new File(fileFolder);
         if (!folder.exists()) folder.mkdirs();
 
+        //Delete current contents
+        File[] existingFiles = folder.listFiles();
+        if (existingFiles != null) {
+            for (File file : existingFiles) {
+                file.delete();
+            }
+        }
+
+
         //Communication with controller
         controllerSocket = new Socket("localhost", controllerPort);
         controllerOut = new PrintWriter(controllerSocket.getOutputStream(), true);
@@ -201,8 +210,7 @@ public class Dstore {
             dataOut.write(fileBytes);
             dataOut.flush();
         }else {
-            //If Dstore does not have the requested file
-            // - Simply close the socket with the Client
+            //If Dstore does not have the file
             clientSocket.close();
         }
     }
@@ -210,7 +218,7 @@ public class Dstore {
     //REMOVE
     private void remove(String _filename) {
         System.out.println("Deleting " + _filename);
-        File removeFile = new File(_filename);
+        File removeFile = new File(fileFolder, _filename);
 
         if (!removeFile.exists()) {
             System.err.println("Dstore cannot find file to remove");

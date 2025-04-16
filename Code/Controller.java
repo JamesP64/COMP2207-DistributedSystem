@@ -6,6 +6,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.*;
 import java.util.logging.Formatter;
 import java.util.stream.Collectors;
@@ -34,8 +35,8 @@ public class Controller {
     private long timeout;
     private long rebalance_period;
 
-    //------------------Keeping track of ports that have been selected for a load operation
-    private List<Integer> portsFromLastLoad;
+    //------------------Keeping track of ports that have been selected for a load operation for each client
+    private HashMap<Socket, List<Integer>> portsFromLastLoad;
 
     //------------------ Keeping track of ongoing operations
     private Set<String> ongoingStores = Collections.synchronizedSet(new HashSet<>());
@@ -45,8 +46,8 @@ public class Controller {
     private volatile boolean isRebalancing = false;
     private Queue<Socket> requestQueue = new LinkedList<>();
 
-    //------------------Lock off other processes during operations
-    private volatile boolean processLock = false;
+    //------------------Lock off other processes during operations (Per file)
+    private volatile ConcurrentHashMap<String,Boolean> processLocks = new ConcurrentHashMap<>();
 
     //------------------Helper classes
     RebalanceScheduler rebalanceScheduler;
@@ -93,7 +94,7 @@ public class Controller {
         dStores = new HashMap<>();
 
         //Keeping track of ports for reloads
-        portsFromLastLoad = new ArrayList<>();
+        portsFromLastLoad = new HashMap<>();
 
         //-------------------------------------------------------------Rebalance scheduling
         rebalanceScheduler = new RebalanceScheduler(this, rebalance_period);
@@ -145,6 +146,8 @@ public class Controller {
                     requestHandler.handleRequestLoop();
                 } catch (IOException e) {
                     System.out.println("Error in client handler thread: " + e.getMessage());
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
                 }
             }).start();
         }
@@ -155,7 +158,6 @@ public class Controller {
 
     //JOIN
     void join(int _port, Socket socket) throws IOException {
-        processLock = true;
         portsFromLastLoad.clear();
 
         dStores.put(_port, 0);
@@ -166,13 +168,11 @@ public class Controller {
 
         rebalancer = new Rebalancer(dStores,dStoreSockets,dStoreWriters,dStoreReaders,timeout,index,R);
         safeRebalance();
-
-        processLock = false;
     }
 
     //STORE
     void store(String _filename, int _filesize, PrintWriter out) throws IOException {
-        processLock = true;
+        processLocks.put(_filename,true);
         portsFromLastLoad.clear();
 
         /*
@@ -181,7 +181,7 @@ public class Controller {
         synchronized (this) {
             if (!index.addItem(_filename, _filesize) || ongoingStores.contains(_filename) || ongoingRemoves.contains(_filename)) {
                 out.println(Protocol.ERROR_FILE_ALREADY_EXISTS_TOKEN);
-                processLock = false;
+                processLocks.put(_filename,true);
                 return;
             }
             ongoingStores.add(_filename);
@@ -253,12 +253,12 @@ public class Controller {
                 out.println(Protocol.STORE_COMPLETE_TOKEN);
             }
         }
-        processLock = false;
+        processLocks.put(_filename,false);
     }
 
     //LOAD
-    void load(String _filename, PrintWriter out) {
-        processLock = true;
+    void load(String _filename, PrintWriter out, Socket incomingSocket) {
+        processLocks.put(_filename,true);
 
         //First check if enough Dstores joined
         if (dStores.size() < R) {
@@ -275,16 +275,16 @@ public class Controller {
             //Just picks first registered one
             //TODO: Make more efficient (?)
             int dStorePort = index.getItem(_filename).getDStores().get(0);
-            portsFromLastLoad.add(dStorePort);
+            portsFromLastLoad.get(incomingSocket).add(dStorePort);
 
             out.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
         }
-        processLock = false;
+        processLocks.put(_filename,false);
     }
 
     //RELOAD
-    void reload(String _filename, PrintWriter out) {
-        processLock = true;
+    void reload(String _filename, PrintWriter out, Socket incomingSocket) {
+        processLocks.put(_filename,true);
 
         //First check if enough Dstores joined
         if (dStores.size() < R) {
@@ -299,41 +299,34 @@ public class Controller {
 
             //Get a port that has the item
             //Checks if it has been used before
+            List<Integer> portsContainingFile = index.getItem(_filename).getDStores();
             Boolean flag = true;
-            int i = 0;
-            while (flag == true) {
-                int dStorePort = index.getItem(_filename).getDStores().get(i);
-                //If cannot find any stores with the data
-                if (i == index.getItem(_filename).getDStores().size()){
-                    out.println(Protocol.ERROR_LOAD_TOKEN);
-                }
-                //If found an unused port
-                else if (!portsFromLastLoad.contains(dStorePort)){
-                    //Break out of loop
-                    flag = false;
-
-                    portsFromLastLoad.add(dStorePort);
-
-                    //Try this port
-                    out.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
-                }else {
-                    i++;
+            for (Integer port : portsContainingFile) {
+                if (!portsFromLastLoad.get(incomingSocket).contains(port)) {
+                    portsFromLastLoad.get(incomingSocket).add(port);
+                    out.println(Protocol.LOAD_FROM_TOKEN + " " + port + " " + index.getFileSize(_filename));
+                    flag = true;
+                    break;
                 }
             }
-        }
 
-        processLock = false;
+            if (flag == false) {
+                out.println(Protocol.ERROR_LOAD_TOKEN);
+                portsFromLastLoad.clear();
+            }
+        }
+        processLocks.put(_filename,false);
     }
 
     //REMOVE
     void remove(String _filename, PrintWriter out) throws IOException {
-        processLock = true;
+        processLocks.put(_filename,true);
         portsFromLastLoad.clear();
 
         synchronized (this) {
             if (!index.hasItem(_filename) || (ongoingRemoves.contains(_filename))) {
                 out.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
-                processLock = false;
+                processLocks.put(_filename,false);
                 return;
             }
             ongoingRemoves.add(_filename);
@@ -349,13 +342,10 @@ public class Controller {
 
             //Wait for Dstore ACK
             System.out.println("Waiting for ACK from " + port);
-            BufferedReader dStoreACKIn = null;
-            Socket dStoreACKSocket = null;
             try {
                 serverSocket.setSoTimeout((int) timeout);
-                dStoreACKSocket = serverSocket.accept();
 
-                dStoreACKIn = new BufferedReader(new InputStreamReader(dStoreACKSocket.getInputStream()));
+                BufferedReader dStoreACKIn = dStoreReaders.get(port);
                 String dStoreACKmsg = dStoreACKIn.readLine();
 
                 //ACK from Dstore
@@ -371,12 +361,10 @@ public class Controller {
             }
             //Close ACK handlers and reset timout no matter what
             finally {
-                if (dStoreACKIn != null) dStoreACKIn.close();
-                if (dStoreACKSocket != null) dStoreACKSocket.close();
                 serverSocket.setSoTimeout(0);
             }
         }
-        if (index.getItem(_filename).getDStores() == null) {
+        if (index.getItem(_filename).getDStores().isEmpty()) {
             //Update index
             index.getItem(_filename).nextState();
             //Remove item
@@ -386,12 +374,11 @@ public class Controller {
             out.println(Protocol.REMOVE_COMPLETE_TOKEN);
         }
         ongoingRemoves.remove(_filename);
-        processLock = false;
+        processLocks.put(_filename,false);
     }
 
     //LIST
     void list(PrintWriter _out, int _outgoingPort) {
-        processLock = true;
         portsFromLastLoad.clear();
 
         // Filter out files being stored or removed
@@ -406,7 +393,6 @@ public class Controller {
             System.out.println("Sending " + Protocol.LIST_TOKEN + " " + index.list() + " to " + _outgoingPort);
             _out.println(Protocol.LIST_TOKEN + " " + index.list());
         }
-        processLock = false;
     }
 
 
@@ -448,18 +434,11 @@ public class Controller {
         return statementBuilder.toString();
     }
 
-    public boolean isProcessLocked() { return processLock; }
-    public void setProcessLock(Boolean processLock) {
-        this.processLock = processLock;
-    }
-
     public boolean hasEnoughDstores() { return dStores.size() >= R; }
-    public void clearPortsFromLastLoad() { portsFromLastLoad.clear(); }
 
     public void setRebalancing(boolean value) { isRebalancing = value; }
     public boolean isRebalancing() { return isRebalancing; }
 
-    public Queue<Socket> getRequestQueue() { return requestQueue; }
     public Rebalancer createRebalancer() {
         return new Rebalancer(dStores, dStoreSockets, dStoreWriters, dStoreReaders, timeout, index, R);
     }
@@ -492,6 +471,8 @@ public class Controller {
                             requestHandler.handleRequestLoop();
                         } catch (IOException e) {
                             System.err.println("Error handling queued request: " + e.getMessage());
+                        } catch (InterruptedException e) {
+                            throw new RuntimeException(e);
                         }
                     }).start();
                 }
@@ -507,6 +488,13 @@ public class Controller {
         this.dStoreSockets = dStoreSockets;
         this.dStoreWriters = dStoreWriters;
         this.dStoreReaders = dStoreReaders;
+    }
+    public boolean getLock (String _filename) {
+        if (!processLocks.containsKey(_filename)) {
+            return false;
+        }else {
+            return processLocks.get(_filename);
+        }
     }
 
 

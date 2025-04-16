@@ -23,7 +23,7 @@ public class RequestHandler implements Runnable {
         }
     }
 
-    public void handleRequestLoop() throws IOException {
+    public void handleRequestLoop() throws IOException, InterruptedException {
         outgoingPort = incomingSocket.getPort();
         BufferedReader in = new BufferedReader(new InputStreamReader(incomingSocket.getInputStream()));
         PrintWriter out = new PrintWriter(incomingSocket.getOutputStream(), true);
@@ -43,21 +43,37 @@ public class RequestHandler implements Runnable {
                 String[] parts = msg.split(" ");
                 String filename = parts[1];
                 int filesize = Integer.parseInt(parts[2]);
+                while (controller.getLock(filename)) {
+                    System.out.println(filename + " is locked, waiting 0.1 seconds");
+                    Thread.sleep(100);
+                }
                 controller.store(filename, filesize, out);
             }
             //LOAD
             else if (msg.startsWith(Protocol.LOAD_TOKEN)) {
                 String filename = msg.split(" ")[1];
-                controller.load(filename, out);
+                while (controller.getLock(filename)) {
+                    System.out.println(filename + " is locked, waiting 0.1 seconds");
+                    Thread.sleep(100);
+                }
+                controller.load(filename, out, incomingSocket);
             }
             //RELOAD
             else if (msg.startsWith(Protocol.RELOAD_TOKEN)) {
                 String filename = msg.split(" ")[1];
-                controller.reload(filename, out);
+                while (controller.getLock(filename)) {
+                    System.out.println(filename + " is locked, waiting 0.1 seconds");
+                    Thread.sleep(100);
+                }
+                controller.reload(filename, out, incomingSocket);
             }
             //REMOVE
             else if (msg.startsWith(Protocol.REMOVE_TOKEN)) {
                 String filename = msg.split(" ")[1];
+                while (controller.getLock(filename)) {
+                    System.out.println(filename + " is locked, waiting 0.1 seconds");
+                    Thread.sleep(100);
+                }
                 controller.remove(filename, out);
             }
             //LIST
