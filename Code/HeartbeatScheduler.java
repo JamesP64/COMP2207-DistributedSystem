@@ -100,7 +100,7 @@ public class HeartbeatScheduler {
                 }
                 controller.updateStores(dStores,dStoreSockets,dStoreWriters,dStoreReaders);
             }
-        }, 100000, 100000, TimeUnit.MILLISECONDS);
+        }, timeout, timeout, TimeUnit.MILLISECONDS);
     }
 
 }

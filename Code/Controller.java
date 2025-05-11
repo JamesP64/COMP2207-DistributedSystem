@@ -17,10 +17,11 @@ public class Controller {
     //-----------------------------------------------------------------------------------------------------------------
     //Fields
 
-    //------------------Server socket
+    //--------------------------Server socket
     private ServerSocket serverSocket;
 
-    //------------------Dstore Communication
+
+    //--------------------------Dstore Communication
     //Map with Dstore ports and file counts
     private HashMap<Integer,Integer> dStores;
 
@@ -29,27 +30,32 @@ public class Controller {
     private HashMap<Integer, PrintWriter> dStoreWriters = new HashMap<>();
     private HashMap<Integer, BufferedReader> dStoreReaders = new HashMap<>();
 
-    //------------------Constructor fields
+
+    //--------------------------Constructor fields
     private Index index;
     private int R;
     private long timeout;
     private long rebalance_period;
 
-    //------------------Keeping track of ports that have been selected for a load operation for each client
+
+    //--------------------------Keeping track of ports that have been selected for a load operation for each client
     private HashMap<Socket, List<Integer>> portsFromLastLoad;
 
-    //------------------ Keeping track of ongoing operations
+
+    //--------------------------Thread safety
+    //Keeping track of ongoing operations
     private Set<String> ongoingStores = Collections.synchronizedSet(new HashSet<>());
     private Set<String> ongoingRemoves = Collections.synchronizedSet(new HashSet<>());
 
-    //------------------Queue requests during rebalance
+    //Queue requests during rebalance
     private volatile boolean isRebalancing = false;
     private Queue<Socket> requestQueue = new LinkedList<>();
 
-    //------------------Lock off other processes during operations (Per file)
+    //Lock off other processes during operations (Per file)
     private volatile ConcurrentHashMap<String,Boolean> processLocks = new ConcurrentHashMap<>();
 
-    //------------------Helper classes
+
+    //--------------------------Helper classes
     RebalanceScheduler rebalanceScheduler;
     HeartbeatScheduler heartbeatScheduler;
     Rebalancer rebalancer;
@@ -58,7 +64,6 @@ public class Controller {
     //-----------------------------------------------------------------------------------------------------------------
     //Main
     public static void main(String[] args) {
-        //-------------------------Start Controller---------------------------
         try {
             System.out.println("Starting controller");
             int cport = Integer.parseInt(args[0]);
@@ -69,9 +74,9 @@ public class Controller {
             Controller controller = new Controller();
             controller.start(cport, R, timeout, rebalance_period);
         } catch (NumberFormatException e) {
-            System.out.println("Invalid argument format. Ports and timeouts must be numbers.");
+            System.err.println("Invalid format. Ports and timeouts must be numbers.");
         } catch (IOException e) {
-            System.out.println("Failed to start Controller: " + e.getMessage());
+            System.err.println("Couldn't start the controller: " + e.getMessage());
             e.printStackTrace();
         }
     }
@@ -92,7 +97,6 @@ public class Controller {
 
         //Keeping track of each Dstore's file count
         dStores = new HashMap<>();
-
         //Keeping track of ports for reloads
         portsFromLastLoad = new HashMap<>();
 
@@ -101,15 +105,14 @@ public class Controller {
         rebalanceScheduler.start();
 
         //-------------------------------------------------------------Heartbeat, to make sure Controller is still connected to Dstores
-        heartbeatScheduler = new HeartbeatScheduler(this,dStores,dStoreSockets,dStoreWriters,dStoreReaders,timeout,index);
-        heartbeatScheduler.beat();
+//        heartbeatScheduler = new HeartbeatScheduler(this,dStores,dStoreSockets,dStoreWriters,dStoreReaders,timeout,index);
+//        heartbeatScheduler.beat();
 
         //-------------------------------------------------------------First listen for joins only
-        while (dStores.size() < R) {
+        while (!haveEnoughDstoresJoined()) {
             System.out.println("Waiting for " + R + " Dstores to join");
             Socket joinSocket = serverSocket.accept();
             BufferedReader joinIn = new BufferedReader(new InputStreamReader(joinSocket.getInputStream()));
-            PrintWriter out = new PrintWriter(joinSocket.getOutputStream(), true);
             String msg = joinIn.readLine();
 
             System.out.println("Received " + msg);
@@ -160,14 +163,19 @@ public class Controller {
     void join(int _port, Socket socket) throws IOException {
         portsFromLastLoad.clear();
 
+        //Save the dStore resources
         dStores.put(_port, 0);
         dStoreSockets.put(_port, socket);
         dStoreWriters.put(_port, new PrintWriter(socket.getOutputStream(), true));
         dStoreReaders.put(_port, new BufferedReader(new InputStreamReader(socket.getInputStream())));
         System.out.println("Added Dstore: " + _port);
 
-        rebalancer = new Rebalancer(dStores,dStoreSockets,dStoreWriters,dStoreReaders,timeout,index,R);
-        safeRebalance();
+        //Rebalance unless <R DStores joined
+        if (haveEnoughDstoresJoined()) {
+            System.out.println("New dstore joined, rebalancing");
+            rebalancer = new Rebalancer(dStores,dStoreSockets,dStoreWriters,dStoreReaders,timeout,index,R);
+            safeRebalance();
+        }
     }
 
     //STORE
@@ -175,26 +183,36 @@ public class Controller {
         processLocks.put(_filename,true);
         portsFromLastLoad.clear();
 
-        /*
-        First checking if file already exists
-        Synchronized to prevent race conditions*/
+        /* First checking if file already exists
+        Synchronized to prevent race conditions */
         synchronized (this) {
-            if (!index.addItem(_filename, _filesize) || ongoingStores.contains(_filename) || ongoingRemoves.contains(_filename)) {
+            if (index.hasItem(_filename) || ongoingStores.contains(_filename) || ongoingRemoves.contains(_filename)) {
                 out.println(Protocol.ERROR_FILE_ALREADY_EXISTS_TOKEN);
-                processLocks.put(_filename,true);
+                processLocks.put(_filename,false);
                 return;
+            }else {
+                System.out.println("Adding " + _filename + " to index");
+                if (index.addItem(_filename,_filesize)) {
+                    System.out.println("Successfully added file");
+                }else {
+                    System.out.println("Could not add file to index");
+                }
+
             }
             ongoingStores.add(_filename);
         }
 
         //Checking if enough Dstores have joined
-        if (dStores.size() < R) {
+        if (!haveEnoughDstoresJoined()) {
             ongoingStores.remove(_filename);
             out.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
+            System.out.println("Not enough Dstores have joined!");
         }else {
             //Select Dstores
             ArrayList<Integer> emptyestStores = getEmptyestDStores();
             String ports = listToStatement(emptyestStores);
+
+            System.out.println("Storing to: " + ports);
 
             //Tell client what Dstores to store to
             System.out.println("Sending to client: " + Protocol.STORE_TO_TOKEN + ports);
@@ -217,8 +235,7 @@ public class Controller {
 
                     //ACK from Dstore
                     if (dStoreACKmsg.startsWith(Protocol.STORE_ACK_TOKEN)) {
-                        System.out.println("" +
-                                "Received " + Protocol.STORE_ACK_TOKEN + " from " + dStorePort);
+                        System.out.println("Received " + Protocol.STORE_ACK_TOKEN + " from " + dStorePort);
 
                         // Register Dstore to file
                         index.getItem(_filename).addDStore(dStorePort);
@@ -226,7 +243,7 @@ public class Controller {
                         ackCount++;
                     }
                 }
-                //Could timout before ACK received
+                //Could time out before ACK received
                 catch (SocketTimeoutException e) {
                     System.err.println("Timeout waiting for ACK from Dstore");
                 }
@@ -235,9 +252,11 @@ public class Controller {
                     if (dStoreACKIn != null) dStoreACKIn.close();
                     if (dStoreACKSocket != null) dStoreACKSocket.close();
                     serverSocket.setSoTimeout(0);
+                    processLocks.put(_filename,false);
                 }
             }
 
+            //If there was not enough acks
             if (ackCount < R) {
                 System.err.println("Not enough ACKs received (" + ackCount + "/" + R + "). Aborting store.");
                 index.removeItem(_filename);
@@ -253,6 +272,8 @@ public class Controller {
                 out.println(Protocol.STORE_COMPLETE_TOKEN);
             }
         }
+        System.out.println(processLocks.keys());
+        System.out.println(processLocks.values());
         processLocks.put(_filename,false);
     }
 
@@ -261,23 +282,35 @@ public class Controller {
         processLocks.put(_filename,true);
 
         //First check if enough Dstores joined
-        if (dStores.size() < R) {
+        if (!haveEnoughDstoresJoined()) {
             out.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }
         //Next check if index has the item
-        else if (ongoingStores.contains(_filename) || ongoingRemoves.contains(_filename) || !index.hasItem(_filename)) {
+        else if (!index.hasItem(_filename)) {
             System.err.println("File does not exist");
             out.println(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN);
         }else {
             System.out.println("Sending client Dstore and file size");
 
-            //Get a port that has the item
-            //Just picks first registered one
-            //TODO: Make more efficient (?)
-            int dStorePort = index.getItem(_filename).getDStores().get(0);
-            portsFromLastLoad.get(incomingSocket).add(dStorePort);
+            /* Get a port that has the item
+            Just picks first registered one */
+            if (index.getItem(_filename).getDStores().size() == 0) {
+                System.out.println("File is stored by no dstores");
+            }else {
+                int dStorePort = index.getItem(_filename).getDStores().get(0);
 
-            out.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+                //Establish Socket in this map if not done already
+                if(portsFromLastLoad.containsKey(incomingSocket)) {
+                    portsFromLastLoad.get(incomingSocket).add(dStorePort);
+                }else {
+                    List<Integer> newList = new ArrayList<>();
+                    newList.add(dStorePort);
+                    portsFromLastLoad.put(incomingSocket, newList);
+                }
+
+                out.println(Protocol.LOAD_FROM_TOKEN + " " + dStorePort + " " + index.getFileSize(_filename));
+            }
+
         }
         processLocks.put(_filename,false);
     }
@@ -287,7 +320,7 @@ public class Controller {
         processLocks.put(_filename,true);
 
         //First check if enough Dstores joined
-        if (dStores.size() < R) {
+        if (!haveEnoughDstoresJoined()) {
             out.println(Protocol.ERROR_NOT_ENOUGH_DSTORES_TOKEN);
         }
         //Next check if index has the item
@@ -300,19 +333,20 @@ public class Controller {
             //Get a port that has the item
             //Checks if it has been used before
             List<Integer> portsContainingFile = index.getItem(_filename).getDStores();
-            Boolean flag = true;
+            Boolean flag = false;
             for (Integer port : portsContainingFile) {
-                if (!portsFromLastLoad.get(incomingSocket).contains(port)) {
-                    portsFromLastLoad.get(incomingSocket).add(port);
+                if (!portsFromLastLoad.getOrDefault(incomingSocket, new ArrayList<>()).contains(port)) {
+                    portsFromLastLoad.computeIfAbsent(incomingSocket, k -> new ArrayList<>()).add(port);
                     out.println(Protocol.LOAD_FROM_TOKEN + " " + port + " " + index.getFileSize(_filename));
                     flag = true;
                     break;
                 }
             }
 
-            if (flag == false) {
+            if (!flag) {
+                System.err.println("No available Dstores for reload");
                 out.println(Protocol.ERROR_LOAD_TOKEN);
-                portsFromLastLoad.clear();
+                portsFromLastLoad.remove(incomingSocket);
             }
         }
         processLocks.put(_filename,false);
@@ -332,10 +366,11 @@ public class Controller {
             ongoingRemoves.add(_filename);
         }
 
-        //Update index
         index.getItem(_filename).nextState();
 
-        for (int port : index.getItem(_filename).getDStores()) {
+        List<Integer> dstorePorts = new ArrayList<>(index.getItem(_filename).getDStores());
+
+        for (int port : dstorePorts) {
             //Tell Dstore
             PrintWriter dStoreOut = dStoreWriters.get(port);
             dStoreOut.println(Protocol.REMOVE_TOKEN + " " + _filename);
@@ -350,7 +385,7 @@ public class Controller {
 
                 //ACK from Dstore
                 if (dStoreACKmsg.startsWith(Protocol.REMOVE_ACK_TOKEN) || dStoreACKmsg.startsWith(Protocol.ERROR_FILE_DOES_NOT_EXIST_TOKEN)) {
-                    System.out.println("Received " + Protocol.STORE_ACK_TOKEN + " from Dstore");
+                    System.out.println("Received " + Protocol.REMOVE_ACK_TOKEN + " from Dstore");
 
                     index.getItem(_filename).removeDStore(port);
                 }
@@ -454,7 +489,7 @@ public class Controller {
                 }
             }
 
-            System.out.println("No ongoing operations to handle,  starting rebalance");
+            System.out.println("No ongoing operations to handle, starting rebalance");
             setRebalancing(true);
 
             rebalancer = createRebalancer();
@@ -489,12 +524,17 @@ public class Controller {
         this.dStoreWriters = dStoreWriters;
         this.dStoreReaders = dStoreReaders;
     }
+
     public boolean getLock (String _filename) {
         if (!processLocks.containsKey(_filename)) {
             return false;
         }else {
             return processLocks.get(_filename);
         }
+    }
+
+    public boolean haveEnoughDstoresJoined() {
+        return(dStores.size() >= R);
     }
 
 

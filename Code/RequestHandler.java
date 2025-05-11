@@ -18,7 +18,7 @@ public class RequestHandler implements Runnable {
     public void run() {
         try {
             handleRequestLoop();
-        } catch (IOException e) {
+        } catch (IOException | InterruptedException e) {
             e.printStackTrace();
         }
     }

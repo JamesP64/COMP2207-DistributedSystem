@@ -30,7 +30,7 @@ public class IndexItem {
 
     public void removeDStore(int _dStorePort) {
         System.out.println("Removing Dstore " + _dStorePort + " from index item");
-        dStorePorts.remove(_dStorePort);
+        dStorePorts.remove(Integer.valueOf(_dStorePort));
     }
 
 

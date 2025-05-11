@@ -53,17 +53,26 @@ public class Index {
     public String list() {
         StringBuilder list = new StringBuilder();
         for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
-            if (entry.getValue().getFileState().equals(FileState.State.store_complete)) {
+            if (entry.getValue().getFileState().getStateAsString().equals("store_complete")) {
                 list.append(entry.getKey()).append(" ");
             }
         }
         return list.toString().trim();
     }
 
+    public String listAll() {
+        StringBuilder list = new StringBuilder();
+        for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
+            list.append(entry.getKey()).append(entry.getValue().getFileState().getStateAsString()).append(" ");
+        }
+        return list.toString().trim();
+    }
+
+
     public List<String> listAsObject() {
         List<String> list = new ArrayList<>();
         for (Map.Entry<String, IndexItem> entry : index.entrySet()) {
-            if (entry.getValue().getFileState().equals(FileState.State.store_complete)) {
+            if (entry.getValue().getFileState().getStateAsString().equals("store_complete")) {
                 list.add(entry.getKey());
             }
         }

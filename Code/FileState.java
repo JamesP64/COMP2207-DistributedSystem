@@ -36,4 +36,9 @@ public class FileState {
     public State getCurrentState() {
         return currentState;
     }
+
+    public String getStateAsString() {
+        return currentState.name();
+    }
+
 }
