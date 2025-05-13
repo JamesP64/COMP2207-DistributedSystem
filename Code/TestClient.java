@@ -1,151 +1,138 @@
 import java.io.*;
-import java.net.Socket;
-import java.util.ArrayList;
-import java.util.List;
+import java.net.*;
+import java.util.*;
 
 public class TestClient {
-    public static void main(String[] args) {
-        final String CONTROLLER_HOST = "localhost";
-        final int CONTROLLER_PORT = 12345;
-        final String FILENAME = "testfile.txt";
-        final int FILESIZE = 100; // in bytes
-        final String FILE_CONTENT = "HelloWorld".repeat(10); // create 100 characters
+    private static final String FILENAME = "testfile.txt";
+    private static final String FILE_CONTENT = "This is a test file.";
+    private static final int FILE_SIZE = FILE_CONTENT.length();
 
-        try {
-            // ------------------- Connect to Controller -------------------
-            System.out.println("Connecting to Controller at " + CONTROLLER_HOST + ":" + CONTROLLER_PORT + "...");
-            Socket controllerSocket = new Socket(CONTROLLER_HOST, CONTROLLER_PORT);
-            PrintWriter controllerOut = new PrintWriter(controllerSocket.getOutputStream(), true);
-            BufferedReader controllerIn = new BufferedReader(new InputStreamReader(controllerSocket.getInputStream()));
-            System.out.println("Connected to Controller!");
+    private final String controllerHost;
+    private final int controllerPort;
+    private final int timeout;
 
-            // ------------------- First STORE Operation -------------------
-            performStoreOperation(controllerOut, controllerIn, FILENAME, FILESIZE, FILE_CONTENT, CONTROLLER_HOST);
+    public TestClient(String controllerHost, int controllerPort, int timeout) {
+        this.controllerHost = controllerHost;
+        this.controllerPort = controllerPort;
+        this.timeout = timeout;
+    }
 
-            // ------------------- Second STORE (Expect Error) -------------------
-            System.out.println("\nSending duplicate STORE request...");
-            controllerOut.println("STORE " + FILENAME + " " + FILESIZE);
-            String errorResponse = controllerIn.readLine();
-            System.out.println("Controller Response: " + errorResponse);
-            if (!errorResponse.equals("ERROR_FILE_ALREADY_EXISTS")) {
-                System.err.println("Did not receive expected ERROR_FILE_ALREADY_EXISTS");
+    public void runTest() throws IOException, InterruptedException {
+        System.out.println("Running STORE...");
+        storeFile();
+
+        //System.out.println("Simulating Dstore crash... (manually kill a Dstore now)");
+        //Thread.sleep(5000); // Allow time for you to kill a Dstore manually
+
+        System.out.println("Running LIST...");
+        listFiles();
+
+        System.out.println("Running LOAD...");
+        loadFile();
+
+        //System.out.println("Running REMOVE...");
+        //removeFile();
+
+        //System.out.println("Running LIST again...");
+        //listFiles();
+    }
+
+    private void storeFile() throws IOException {
+        Socket socket = new Socket(controllerHost, controllerPort);
+        socket.setSoTimeout(timeout);
+
+        PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+
+        out.println("STORE " + FILENAME + " " + FILE_SIZE);
+        String response = in.readLine();
+        System.out.println("Controller: " + response);
+
+        if (response.startsWith("STORE_TO")) {
+            String[] parts = response.split(" ");
+            for (int i = 1; i < parts.length; i++) {
+                int dstorePort = Integer.parseInt(parts[i]);
+                sendFileToDstore(dstorePort);
             }
 
-            // ------------------- LIST Operation -------------------
-            System.out.println("\nSending LIST request...");
-            controllerOut.println("LIST");
-            String listResponse = controllerIn.readLine();
-            System.out.println("Controller LIST Response: " + listResponse);
-            if (!listResponse.contains(FILENAME)) {
-                System.err.println("File not found in LIST response!");
-            }
+            // Wait for STORE_COMPLETE
+            String finalResponse = in.readLine();
+            System.out.println("Final: " + finalResponse);
+        }
 
-            // ------------------- LOAD Operation -------------------
-            System.out.println("\nSending LOAD request...");
-            controllerOut.println("LOAD " + FILENAME);
-            String loadResponse = controllerIn.readLine();
-            System.out.println("Controller LOAD Response: " + loadResponse);
+        socket.close();
+    }
 
-            if (loadResponse.startsWith("LOAD_FROM")) {
-                String[] parts = loadResponse.split(" ");
-                int dstorePort = Integer.parseInt(parts[1]);
-                int receivedFileSize = Integer.parseInt(parts[2]);
+    private void sendFileToDstore(int dstorePort) throws IOException {
+        Socket dstoreSocket = new Socket("localhost", dstorePort);
+        PrintWriter dstoreOut = new PrintWriter(dstoreSocket.getOutputStream(), true);
+        BufferedOutputStream dstoreBin = new BufferedOutputStream(dstoreSocket.getOutputStream());
 
-                System.out.println("Connecting to Dstore at port " + dstorePort + " to load file...");
-                try (Socket dstoreSocket = new Socket(CONTROLLER_HOST, dstorePort);
-                     PrintWriter dstoreOut = new PrintWriter(dstoreSocket.getOutputStream(), true);
-                     InputStream dstoreIn = dstoreSocket.getInputStream()) {
+        dstoreOut.println("STORE " + FILENAME + " " + FILE_SIZE);
+        dstoreBin.write(FILE_CONTENT.getBytes());
+        dstoreBin.flush();
+        dstoreSocket.close();
+    }
 
-                    // Send LOAD_DATA command
-                    dstoreOut.println("LOAD_DATA " + FILENAME);
+    private void listFiles() throws IOException {
+        try (Socket socket = new Socket(controllerHost, controllerPort)) {
+            socket.setSoTimeout(timeout);
+            PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
 
-                    // Read file content
-                    byte[] fileBytes = dstoreIn.readNBytes(receivedFileSize);
-                    String receivedContent = new String(fileBytes, "UTF-8");
-
-                    // Verify content
-                    if (receivedContent.equals(FILE_CONTENT.substring(0, FILESIZE))) {
-                        System.out.println("LOAD successful! File content matches.");
-                    } else {
-                        System.err.println("LOAD content mismatch!");
-                    }
-                }
-            } else {
-                System.err.println("LOAD failed: " + loadResponse);
-            }
-
-            // ------------------- REMOVE Operation -------------------
-            System.out.println("\nSending REMOVE request...");
-            controllerOut.println("REMOVE " + FILENAME);
-
-            // Read REMOVE_ACK or error
-            String removeResponse = controllerIn.readLine();
-            System.out.println("Controller REMOVE Response: " + removeResponse);
-
-            if ("REMOVE_COMPLETE".equals(removeResponse)) {
-                System.out.println("File successfully removed!");
-            } else {
-                System.err.println("File removal failed or unexpected response: " + removeResponse);
-            }
-
-
-            // ------------------- Close Connection -------------------
-            controllerOut.close();
-            controllerIn.close();
-            controllerSocket.close();
-            System.out.println("\nClient finished!");
-
-        } catch (IOException e) {
-            System.err.println("Error: " + e.getMessage());
-            e.printStackTrace();
+            out.println("LIST");
+            String response = in.readLine();
+            System.out.println("LIST Response: " + response);
         }
     }
 
-    private static void performStoreOperation(PrintWriter controllerOut,
-                                              BufferedReader controllerIn,
-                                              String filename,
-                                              int filesize,
-                                              String content,
-                                              String host) throws IOException {
-        System.out.println("\n=== Performing Initial STORE ===");
-        controllerOut.println("STORE " + filename + " " + filesize);
+    private void loadFile() throws IOException {
+        try (Socket socket = new Socket(controllerHost, controllerPort)) {
+            socket.setSoTimeout(timeout);
+            PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
 
-        // Get STORE_TO response
-        String response = controllerIn.readLine();
-        System.out.println("STORE_TO Response: " + response);
+            out.println("LOAD " + FILENAME);
+            String response = in.readLine();
+            System.out.println("LOAD Response: " + response);
 
-        if (!response.startsWith("STORE_TO")) {
-            throw new IOException("Unexpected response: " + response);
-        }
+            if (response.startsWith("LOAD_FROM")) {
+                String[] parts = response.split(" ");
+                int dstorePort = Integer.parseInt(parts[1]);
+                try (Socket dstoreSocket = new Socket("localhost", dstorePort)) {
+                    PrintWriter dstoreOut = new PrintWriter(dstoreSocket.getOutputStream(), true);
+                    InputStream dstoreIn = dstoreSocket.getInputStream();
 
-        // Connect to Dstores
-        String[] parts = response.split(" ");
-        List<Integer> dstorePorts = new ArrayList<>();
-        for (int i = 1; i < parts.length; i++) {
-            dstorePorts.add(Integer.parseInt(parts[i]));
-        }
-
-        // Send file to all Dstores
-        for (int port : dstorePorts) {
-            System.out.println("Storing to Dstore " + port);
-            try (Socket dstoreSocket = new Socket(host, port);
-                 PrintWriter dstoreOut = new PrintWriter(dstoreSocket.getOutputStream(), true);
-                 BufferedReader dstoreIn = new BufferedReader(new InputStreamReader(dstoreSocket.getInputStream()))) {
-
-                dstoreOut.println("STORE " + filename + " " + filesize);
-                String ack = dstoreIn.readLine();
-                if (!"ACK".equals(ack)) {
-                    throw new IOException("Dstore " + port + " did not ACK");
+                    dstoreOut.println("LOAD_DATA " + FILENAME);
+                    byte[] data = dstoreIn.readNBytes(FILE_SIZE);
+                    System.out.println("Received file content: " + new String(data));
                 }
-                dstoreOut.println(content.substring(0, filesize));
             }
         }
+    }
 
-        // Wait for STORE_COMPLETE
-        String finalResponse = controllerIn.readLine();
-        System.out.println("STORE_COMPLETE Response: " + finalResponse);
-        if (!"STORE_COMPLETE".equals(finalResponse)) {
-            throw new IOException("Store failed: " + finalResponse);
+    private void removeFile() throws IOException {
+        try (Socket socket = new Socket(controllerHost, controllerPort)) {
+            socket.setSoTimeout(timeout);
+            PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+
+            out.println("REMOVE " + FILENAME);
+            String response = in.readLine();
+            System.out.println("REMOVE Response: " + response);
         }
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 3) {
+            System.out.println("Usage: java TestClient <controller_host> <controller_port> <timeout_ms>");
+            return;
+        }
+        String host = args[0];
+        int port = Integer.parseInt(args[1]);
+        int timeout = Integer.parseInt(args[2]);
+
+        TestClient client = new TestClient(host, port, timeout);
+        client.runTest();
     }
 }

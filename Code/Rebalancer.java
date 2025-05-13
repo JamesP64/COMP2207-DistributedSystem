@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.Formatter;
 import java.util.logging.LogRecord;
@@ -45,6 +46,16 @@ public class Rebalancer {
         //----------------------------------Plan the Actions needed to rebalance stores----------------------------------
         HashMap<Integer, List<String>> dstoreLists = new HashMap<>();
 
+//        for (Map.Entry<Integer, Integer> entry : dStores.entrySet()) {
+//            System.out.println(entry.getKey() + entry.getValue());
+//        }
+//        for (Map.Entry<Integer, BufferedReader> entry : dStoreReaders.entrySet()) {
+//            System.out.println(entry.getKey());
+//        }
+//        for (Map.Entry<Integer, Socket> entry : dStoreSockets.entrySet()) {
+//            System.out.println(entry.getKey());
+//        }
+
         for (Map.Entry<Integer, Integer> entry : dStores.entrySet()) {
             int port = entry.getKey();
             PrintWriter dStoreOut = dStoreWriters.get(port);
@@ -53,7 +64,7 @@ public class Rebalancer {
 
             try {
                 //Send Dstore LIST
-                System.out.println("Sending LIST to " + port);
+                System.out.println("Rebalancer Sending LIST to " + port);
 
                 if (dStoreOut == null) {
                     System.err.println("Cannot send LIST, writer is null");

@@ -99,4 +99,10 @@ public class Index {
         }
     }
 
+    //Dstore crashed/failed
+    public void dstoreCrashed(int port) {
+        unregister(port);
+        index.remove(port);
+    }
+
 }
